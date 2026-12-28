@@ -139,8 +139,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setEmail(value: String) { email = value; error = null }
-    fun setCode(value: String) { code = value.filter(Char::isDigit).take(6); error = null }
+    fun updateEmailInput(value: String) { email = value; error = null }
+    fun updateCodeInput(value: String) { code = value.filter(Char::isDigit).take(6); error = null }
     fun clearNotice() { notice = null }
     fun clearFeatureResponse() { featureResponse = null }
     fun backToEmail() { screen = Screen.EMAIL; code = ""; error = null; notice = null }
