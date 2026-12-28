@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -133,7 +134,7 @@ private fun EmailScreen(vm: FChatViewModel) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.weight(0.7f))
-        BrandMark(size = 82)
+        BrandMark(size = 82.dp)
         Spacer(Modifier.height(24.dp))
         Text("FChaT", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = FChatColors.Text)
         Text("Your world, in one place.", color = FChatColors.Muted, fontSize = 14.sp)
@@ -173,7 +174,7 @@ private fun CodeScreen(vm: FChatViewModel) {
             Text("Verify email", color = FChatColors.Text, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.weight(0.45f))
-        BrandMark(size = 68)
+        BrandMark(size = 68.dp)
         Spacer(Modifier.height(25.dp))
         Text("Check your inbox", fontSize = 27.sp, color = FChatColors.Text, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
@@ -204,7 +205,7 @@ private fun DisplayNameScreen(vm: FChatViewModel) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.weight(0.65f))
-        BrandMark(size = 76)
+        BrandMark(size = 76.dp)
         Spacer(Modifier.height(24.dp))
         Text("Make it yours", fontSize = 29.sp, fontWeight = FontWeight.Bold, color = FChatColors.Text)
         Spacer(Modifier.height(8.dp))
@@ -259,7 +260,7 @@ private fun ChatsScreen(vm: FChatViewModel) {
             Modifier.fillMaxWidth().padding(start = 22.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BrandMark(size = 43)
+            BrandMark(size = 43.dp)
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Text("FChaT", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = FChatColors.Text, letterSpacing = (-0.5).sp)
@@ -382,7 +383,7 @@ private fun ChatListItem(chat: Chat, onClick: () -> Unit, onArchive: () -> Unit,
             .padding(horizontal = 13.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(chat.name, size = 53, online = chat.peer?.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
+        Avatar(chat.name, size = 53.dp, online = chat.peer?.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -457,7 +458,7 @@ private fun ConversationScreen(vm: FChatViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = { vm.backToChats() }) { Icon(Icons.Outlined.ArrowBack, "Back", tint = FChatColors.Text) }
-            Avatar(chat.name, 43, online = vm.isPeerOnline, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
+            Avatar(chat.name, 43.dp, online = vm.isPeerOnline, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(chat.name, fontSize = 15.sp, color = FChatColors.Text, fontWeight = FontWeight.SemiBold)
@@ -803,7 +804,7 @@ private fun CallsScreen(vm: FChatViewModel) {
             Spacer(Modifier.height(8.dp))
             vm.chats.filter { it.kind in setOf("direct", "group", "channel") }.forEach { chat ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(if (selectedChatId == chat.id) Color(0x337F5AD8) else Color.White.copy(alpha = 0.035f)).clickable { selectedChatId = chat.id }.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(chat.name, 32)
+                    Avatar(chat.name, 32.dp)
                     Spacer(Modifier.width(9.dp))
                     Text(chat.name, color = FChatColors.Text, fontSize = 11.sp, modifier = Modifier.weight(1f))
                     if (selectedChatId == chat.id) Icon(Icons.Outlined.CheckCircle, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(16.dp))
@@ -855,7 +856,7 @@ private fun PeopleScreen(vm: FChatViewModel) {
         }
         vm.userSearchResults.forEach { result ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.04f)).clickable { vm.startConversation(result) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(result.displayName, 36)
+                Avatar(result.displayName, 36.dp)
                 Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) { Text(result.displayName, color = FChatColors.Text, fontSize = 11.sp); Text(result.username?.let { "@$it" } ?: "FChaT user", color = FChatColors.Muted, fontSize = 9.sp) }
                 Icon(Icons.Outlined.ChatBubbleOutline, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(17.dp))
@@ -917,7 +918,7 @@ private fun ContactRow(contact: Contact, onClick: () -> Unit) {
             .clickable(onClick = onClick).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(contact.displayName, 45, contact.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = contact.avatarUrl)
+        Avatar(contact.displayName, 45.dp, contact.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = contact.avatarUrl)
         Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(contact.displayName, color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -939,7 +940,7 @@ private fun SettingsScreen(vm: FChatViewModel) {
         Text("Settings", color = FChatColors.Text, fontSize = 29.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 25.dp, bottom = 16.dp))
         GlassCard(Modifier.fillMaxWidth(), radius = 25.dp) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(user?.displayName ?: "FChaT", 58, imageUrl = user?.avatarUrl)
+                Avatar(user?.displayName ?: "FChaT", 58.dp, imageUrl = user?.avatarUrl)
                 Spacer(Modifier.width(13.dp))
                 Column(Modifier.weight(1f)) {
                     Text(user?.displayName ?: "Your profile", color = FChatColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
