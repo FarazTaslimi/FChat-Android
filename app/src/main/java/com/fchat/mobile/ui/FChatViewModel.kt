@@ -1,39 +1,37 @@
 package com.fchat.mobile.ui
 
 import android.app.Application
-import android.net.Uri
-import android.media.MediaRecorder
-import android.media.MediaPlayer
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
-import java.io.File
-import androidx.lifecycle.AndroidViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fchat.mobile.BuildConfig
 import com.fchat.mobile.data.*
 import com.google.gson.Gson
-import com.google.gson.JsonParser
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import com.google.gson.GsonBuilder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.google.gson.JsonParser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import retrofit2.HttpException
+import java.io.File
 import java.util.UUID
 import kotlin.math.min
 
 class FChatViewModel(application: Application) : AndroidViewModel(application) {
-    enum class Screen { EMAIL, CODE, DISPLAY_NAME, MAIN, CHAT, CALLS, PEOPLE, SETTINGS, FEATURES, FEATURE_MODULE }
-    enum class MainTab { CHATS, CALLS, EXPLORE, PEOPLE, SETTINGS }
+    enum class Screen { EMAIL, CODE, DISPLAY_NAME, MAIN, CHAT, CALLS, PEOPLE, SETTINGS, EXPLORE, FEATURE }
+    enum class MainTab { CHATS, CALLS, EXPLORE, SETTINGS }
 
     private val tokenStore = SessionTokenStore(application)
     private val network = FChatNetwork(application, tokenStore)
@@ -43,6 +41,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     private var reconnectJob: Job? = null
     private var reconnectDelayMs = 1_000L
     private var typingClearJob: Job? = null
+    private var lastTypingSentAt = 0L
+    private var emailCodePassword: String? = null
 
     var screen by mutableStateOf(Screen.EMAIL)
         private set
@@ -53,6 +53,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     var chats by mutableStateOf<List<Chat>>(emptyList())
         private set
     var messages by mutableStateOf<List<Message>>(emptyList())
+        private set
+    var pinnedMessages by mutableStateOf<List<Message>>(emptyList())
         private set
     var hasMoreMessages by mutableStateOf(false)
         private set
@@ -78,8 +80,6 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var discoverItems by mutableStateOf<List<DiscoverItem>>(emptyList())
         private set
-    var callOverview by mutableStateOf<String?>(null)
-        private set
     var selectedChat by mutableStateOf<Chat?>(null)
         private set
     var replyingTo by mutableStateOf<Message?>(null)
@@ -98,12 +98,22 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var isPreview by mutableStateOf(BuildConfig.FCHAT_API_KEY.isBlank())
         private set
-    var selectedFeatureModule by mutableStateOf<FeatureModule?>(null)
+    var onboardingNameRequired by mutableStateOf(false)
         private set
-    var featureResponse by mutableStateOf<String?>(null)
+
+    /* Auth recovery */
+    var loginPasswordPrompt by mutableStateOf(false)
         private set
-    var featureRequestLoading by mutableStateOf(false)
+    var emailCodeRequested by mutableStateOf(false)
         private set
+    var resetDialogOpen by mutableStateOf(false)
+        private set
+    var passwordResetStep by mutableStateOf(1)
+        private set
+    var resetEmail by mutableStateOf("")
+        private set
+
+    /* Voice / playback */
     var isRecordingVoice by mutableStateOf(false)
         private set
     private var voiceRecorder: MediaRecorder? = null
@@ -112,6 +122,54 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     private var voiceLimitJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
     var playingMediaMessageId by mutableStateOf<String?>(null)
+        private set
+
+    /* Feature screens */
+    var selectedFeature by mutableStateOf<String?>(null)
+        private set
+    var featureLoading by mutableStateOf(false)
+        private set
+    var sessions by mutableStateOf<List<AuthSessionInfo>>(emptyList())
+        private set
+    var securityEvents by mutableStateOf<List<SecurityEvent>>(emptyList())
+        private set
+    var privacy by mutableStateOf<Privacy?>(null)
+        private set
+    var e2eeStatus by mutableStateOf<E2eeStatus?>(null)
+        private set
+    var notes by mutableStateOf<List<Note>>(emptyList())
+        private set
+    var taskLists by mutableStateOf<List<TaskList>>(emptyList())
+        private set
+    var events by mutableStateOf<List<EventInfo>>(emptyList())
+        private set
+    var bots by mutableStateOf<List<BotInfo>>(emptyList())
+        private set
+    var folders by mutableStateOf<List<FolderInfo>>(emptyList())
+        private set
+    var blocks by mutableStateOf<List<BlockItem>>(emptyList())
+        private set
+    var mediaUsage by mutableStateOf<MediaUsage?>(null)
+        private set
+    var stickerPacks by mutableStateOf<List<StickerPackInfo>>(emptyList())
+        private set
+    var callsActive by mutableStateOf<List<CallInfo>>(emptyList())
+        private set
+    var callsScheduled by mutableStateOf<List<CallInfo>>(emptyList())
+        private set
+    var callsHistory by mutableStateOf<List<CallInfo>>(emptyList())
+        private set
+    var autoReplies by mutableStateOf<List<AutoReplyInfo>>(emptyList())
+        private set
+    var businessLabels by mutableStateOf<List<BusinessLabel>>(emptyList())
+        private set
+    var highlights by mutableStateOf<List<HighlightInfo>>(emptyList())
+        private set
+    var aiStatus by mutableStateOf<AiStatus?>(null)
+        private set
+    var aiTurns by mutableStateOf<List<AiTurn>>(emptyList())
+        private set
+    var aiBusy by mutableStateOf(false)
         private set
 
     init {
@@ -132,6 +190,10 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
                 Story("preview-story-2", "alex", "Alex", caption = "Weekend plans", createdAt = now - 38 * 60_000, viewed = true),
                 Story("preview-story-3", "maya", "Maya Chen", caption = "A little inspiration", createdAt = now - 70 * 60_000, viewed = false)
             )
+            socialPosts = listOf(
+                SocialPost("preview-post-1", "maya", "Maya Chen", "maya", body = "A little inspiration for today. Build something meaningful. ✨", likesCount = 24, liked = false, commentsCount = 4, createdAt = now - 3_600_000),
+                SocialPost("preview-post-2", "alex", "Alex Morgan", "alex_m", body = "Weekend plans are coming together!", likesCount = 11, liked = true, commentsCount = 2, createdAt = now - 8_400_000)
+            )
             screen = Screen.MAIN
             notice = "Preview mode · add your API key to connect your account"
         } else {
@@ -139,19 +201,25 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /* ---------------------------------------------------------- Auth */
+
     fun updateEmailInput(value: String) { email = value; error = null }
     fun updateCodeInput(value: String) { code = value.filter(Char::isDigit).take(6); error = null }
-    fun clearNotice() { notice = null }
-    fun clearFeatureResponse() { featureResponse = null }
-    fun backToEmail() { screen = Screen.EMAIL; code = ""; error = null; notice = null }
+    fun clearNotice() { notice = null; error = null }
     fun showNotice(message: String) { notice = message }
+
+    fun backToEmail() {
+        screen = Screen.EMAIL; code = ""; error = null; notice = null
+        loginPasswordPrompt = false; emailCodeRequested = false; emailCodePassword = null
+    }
+
+    fun openEmailCodePrompt() { loginPasswordPrompt = true; error = null }
+
+    fun dismissLoginPasswordPrompt() { loginPasswordPrompt = false; error = null }
 
     private fun restoreSession() = viewModelScope.launch {
         val token = tokenStore.token()
-        if (token.isNullOrBlank()) {
-            screen = Screen.EMAIL
-            return@launch
-        }
+        if (token.isNullOrBlank()) { screen = Screen.EMAIL; return@launch }
         isLoading = true
         try {
             user = api.me().user
@@ -178,20 +246,94 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val response = api.startAuth(EmailRequest(normalized))
             email = normalized
+            emailCodeRequested = response.deliveredTo == "email"
             notice = if (response.deliveredTo == "session") {
-                "Your code was sent to an active FChaT session. Open FChaT there to read it."
+                "We sent the code to your active FChaT device. You can also send it to your email."
             } else "We sent a 6-digit code to $normalized."
             screen = Screen.CODE
-        } catch (e: Exception) { error = readableError(e) }
-        finally { isLoading = false }
+        } catch (e: Exception) {
+            val apiErr = apiError(e)
+            if (apiErr?.code == "email_code_password_required" || apiErr?.code == "password_incorrect") {
+                email = normalized
+                loginPasswordPrompt = true
+                error = apiErr?.error ?: "Enter your password to get a code by email."
+            } else error = readableError(e)
+        } finally { isLoading = false }
+    }
+
+    /** Sends the login code to email. The server asks for the password only when the account has one. */
+    fun requestEmailCode(password: String, resend: Boolean = false) = viewModelScope.launch {
+        val normalized = email.trim()
+        if (normalized.isBlank()) { error = "Enter your email address first."; return@launch }
+        isLoading = true; error = null
+        try {
+            val request = EmailRequest(normalized, "email", password.takeIf { it.isNotBlank() })
+            val response = if (resend) api.resendCode(request) else api.startAuth(request)
+            email = normalized
+            emailCodePassword = password.takeIf { it.isNotBlank() }
+            emailCodeRequested = true
+            loginPasswordPrompt = false
+            notice = "We sent a 6-digit code to $normalized."
+            screen = Screen.CODE
+        } catch (e: Exception) {
+            val apiErr = apiError(e)
+            if (apiErr?.code == "email_code_password_required" || apiErr?.code == "password_incorrect") {
+                loginPasswordPrompt = true
+                error = apiErr?.error ?: "Enter your password to get a code by email."
+            } else {
+                loginPasswordPrompt = false
+                error = readableError(e, apiErr)
+            }
+        } finally { isLoading = false }
     }
 
     fun resendCode() = viewModelScope.launch {
         isLoading = true; error = null
         try {
-            val response = api.resendCode(EmailRequest(email))
-            notice = if (response.deliveredTo == "session") "The code was sent to your active FChaT session."
+            val request = if (emailCodeRequested) {
+                EmailRequest(email, "email", emailCodePassword)
+            } else EmailRequest(email)
+            val response = if (emailCodeRequested) api.resendCode(request) else api.resendCode(EmailRequest(email))
+            notice = if (response.deliveredTo == "session") "The code was sent to your active FChaT device."
             else "A new code was sent to your email."
+        } catch (e: Exception) {
+            val apiErr = apiError(e)
+            if (apiErr?.code == "email_code_password_required" || apiErr?.code == "password_incorrect") {
+                loginPasswordPrompt = true
+                error = apiErr?.error ?: "Enter your password to get a code by email."
+            } else error = readableError(e, apiErr)
+        } finally { isLoading = false }
+    }
+
+    fun openPasswordReset() {
+        resetDialogOpen = true; passwordResetStep = 1; error = null; notice = null
+        if (email.isNotBlank()) resetEmail = email
+    }
+
+    fun closePasswordReset() { resetDialogOpen = false; passwordResetStep = 1; error = null }
+
+    fun requestPasswordReset(address: String) = viewModelScope.launch {
+        val normalized = address.trim()
+        if (!normalized.contains("@") || normalized.length < 5) { error = "Enter a valid email address."; return@launch }
+        isLoading = true; error = null
+        try {
+            api.startPasswordReset(EmailRequest(normalized))
+            resetEmail = normalized
+            passwordResetStep = 2
+            notice = "If this account has a password, we sent a reset code to $normalized."
+        } catch (e: Exception) { error = readableError(e) }
+        finally { isLoading = false }
+    }
+
+    fun verifyPasswordReset(codeValue: String, newPassword: String) = viewModelScope.launch {
+        if (codeValue.length != 6) { error = "Enter all 6 digits."; return@launch }
+        if (newPassword.length < 8) { error = "Use at least 8 characters for the new password."; return@launch }
+        isLoading = true; error = null
+        try {
+            api.verifyPasswordReset(PasswordResetRequest(resetEmail, codeValue, newPassword))
+            resetDialogOpen = false
+            passwordResetStep = 1
+            notice = "Password changed. Sign in with your new password."
         } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
     }
@@ -204,6 +346,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             tokenStore.save(response.token)
             user = response.user
             code = ""
+            emailCodePassword = null
             if (response.user.displayName.isNullOrBlank()) {
                 notice = "Welcome to FChaT. Choose the name people will see."
                 screen = Screen.DISPLAY_NAME
@@ -219,8 +362,6 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         finally { isLoading = false }
     }
 
-    var onboardingNameRequired by mutableStateOf(false)
-        private set
     fun submitDisplayName(name: String) = viewModelScope.launch {
         val clean = name.trim()
         if (clean.length !in 2..30) { error = "Your display name must be 2–30 characters."; return@launch }
@@ -248,21 +389,58 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         finally { isLoading = false }
     }
 
+    fun changePassword(current: String, newPassword: String) = viewModelScope.launch {
+        if (current.isBlank()) { error = "Enter your current password."; return@launch }
+        if (newPassword.length < 8) { error = "Use at least 8 characters for the new password."; return@launch }
+        isLoading = true; error = null
+        try {
+            val body = JsonObject().apply {
+                addProperty("currentPassword", current)
+                addProperty("newPassword", newPassword)
+            }
+            network.requestRaw("POST", "/api/auth/password/change", body.toString())
+            notice = "Password updated. Other devices were signed out."
+        } catch (e: Exception) { error = readableError(e) }
+        finally { isLoading = false }
+    }
+
+    fun logoutAll() = viewModelScope.launch {
+        if (isPreview) { logout(); return@launch }
+        isLoading = true; error = null
+        try {
+            network.requestRaw("POST", "/api/auth/logout-all")
+            logout()
+        } catch (e: Exception) { error = readableError(e); isLoading = false }
+    }
+
+    fun logout() = viewModelScope.launch {
+        if (!isPreview) runCatching { api.logout() }
+        reconnectJob?.cancel()
+        socket?.close(1000, "logout")
+        socket = null
+        tokenStore.clear()
+        user = null; chats = emptyList(); messages = emptyList(); contacts = emptyList(); replyingTo = null
+        notice = null; error = null; screen = Screen.EMAIL; tab = MainTab.CHATS
+        email = ""; code = ""; emailCodeRequested = false; emailCodePassword = null; loginPasswordPrompt = false
+    }
+
     fun openTab(next: MainTab) {
         tab = next
         screen = when (next) {
             MainTab.CHATS -> Screen.MAIN
             MainTab.CALLS -> Screen.CALLS
-            MainTab.EXPLORE -> Screen.FEATURES
-            MainTab.PEOPLE -> Screen.PEOPLE
+            MainTab.EXPLORE -> Screen.EXPLORE
             MainTab.SETTINGS -> Screen.SETTINGS
         }
-        if (next == MainTab.PEOPLE && !isPreview) loadContacts()
+        if (next == MainTab.CALLS) loadCalls()
     }
+
+    /* ---------------------------------------------------------- Chats */
 
     fun openChat(chat: Chat) = viewModelScope.launch {
         selectedChat = chat
         replyingTo = null
+        pinnedMessages = emptyList()
         screen = Screen.CHAT
         error = null
         typingLabel = null
@@ -277,17 +455,31 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val page = api.getMessages(chat.id, 50)
             selectedChat = page.chat ?: chat
             isPeerOnline = selectedChat?.peer?.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000L } == true
-            messages = page.messages
+            messages = page.messages.sortedBy { it.createdAt }
             hasMoreMessages = page.hasMore
             runCatching { api.markRead(chat.id) }
+            loadPinnedInternal(chat.id)
         } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
+    }
+
+    private suspend fun loadPinnedInternal(chatId: String) {
+        runCatching {
+            val raw = network.requestRaw("GET", "/api/chats/$chatId/pinned")
+            pinnedMessages = gson.fromJson(raw, MessagesResponse::class.java).messages
+        }
+    }
+
+    fun refreshPinned() = viewModelScope.launch {
+        val chat = selectedChat ?: return@launch
+        if (!isPreview) loadPinnedInternal(chat.id)
     }
 
     fun backToChats() {
         selectedChat = null
         replyingTo = null
         typingLabel = null
+        pinnedMessages = emptyList()
         hasMoreMessages = false
         screen = Screen.MAIN
         tab = MainTab.CHATS
@@ -336,14 +528,15 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             messages = messages.filterNot { it.clientId == localId || it.id == localMessage.id } + response.message
             messages = messages.sortedBy { it.createdAt }
             replyingTo = null
+            runCatching { loadChatsInternal() }
         } catch (e: Exception) {
-            // Keep the draft visible with its clientId. The backend accepts a retry with the same id.
             error = readableError(e)
         }
     }
 
     fun retryMessage(message: Message) = viewModelScope.launch {
         val chat = selectedChat ?: return@launch
+        if (message.body.isBlank()) return@launch
         val clientId = message.clientId ?: UUID.randomUUID().toString()
         try {
             val response = api.sendMessage(chat.id, MessageSendRequest(message.body, clientId, replyToId = message.replyTo?.id))
@@ -365,10 +558,17 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadContacts() = viewModelScope.launch {
+        if (isPreview) return@launch
         isLoading = true
         try { contacts = api.getContacts().contacts }
         catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
+    }
+
+    fun openPeople() {
+        screen = Screen.PEOPLE
+        tab = MainTab.EXPLORE
+        if (!isPreview) loadContacts()
     }
 
     fun addContactByEmail(address: String) = viewModelScope.launch {
@@ -389,6 +589,15 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         finally { isLoading = false }
     }
 
+    fun removeContact(contact: Contact) = viewModelScope.launch {
+        if (isPreview) { contacts = contacts.filterNot { it.id == contact.id }; return@launch }
+        try {
+            network.requestRaw("DELETE", "/api/contacts/${contact.id}")
+            contacts = contacts.filterNot { it.id == contact.id }
+            notice = "Contact removed."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
     fun startConversation(contact: Contact) = viewModelScope.launch {
         if (isPreview) {
             val chat = Chat("preview-${contact.id}", "direct", contact.displayName, peer = ChatPeer(contact.id, contact.displayName))
@@ -400,244 +609,10 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         isLoading = true; error = null
         try {
             val chat = api.createDirectChat(DirectChatRequest(contact.id)).chat
-            refreshChats()
+            loadChatsInternal()
             openChat(chat)
         } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
-    }
-
-    fun logout() = viewModelScope.launch {
-        if (!isPreview) runCatching { api.logout() }
-        reconnectJob?.cancel()
-        socket?.close(1000, "logout")
-        socket = null
-        tokenStore.clear()
-        user = null; chats = emptyList(); messages = emptyList(); contacts = emptyList(); replyingTo = null
-        notice = null; error = null; screen = Screen.EMAIL; tab = MainTab.CHATS
-    }
-
-    fun refreshStories() = viewModelScope.launch {
-        if (isPreview) return@launch
-        try { loadStoriesInternal() } catch (e: Exception) { error = e.message ?: "Couldn't load stories." }
-    }
-
-    private suspend fun loadStoriesInternal() {
-        if (user?.hasPassword != true) return
-        val raw = network.requestRaw("GET", "/api/stories")
-        stories = gson.fromJson(JsonParser.parseString(raw).asJsonObject, StoriesResponse::class.java).stories
-    }
-
-    fun openStory(story: Story) = viewModelScope.launch {
-        if (isPreview) { activeStory = story; return@launch }
-        try {
-            val raw = network.requestRaw("GET", "/api/stories/${story.id}")
-            val detail = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("story"), Story::class.java)
-            if (!detail.mine) runCatching { network.requestRaw("POST", "/api/stories/${story.id}/view") }
-            activeStory = detail.copy(viewed = true)
-            stories = stories.map { if (it.id == story.id) it.copy(viewed = true) else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't open this story." }
-    }
-
-    fun closeStory() { activeStory = null }
-
-    fun reactToStory(story: Story, emoji: String) = viewModelScope.launch {
-        if (isPreview) { notice = "Story reactions are available when connected."; return@launch }
-        try {
-            val body = JsonObject().apply { addProperty("emoji", emoji) }
-            val raw = network.requestRaw("POST", "/api/stories/${story.id}/reactions", body.toString())
-            val updated = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("story"), Story::class.java)
-            activeStory = updated
-            stories = stories.map { if (it.id == updated.id) updated else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't react to this story." }
-    }
-
-    fun replyToStory(story: Story, text: String) = viewModelScope.launch {
-        if (isPreview) { notice = "Story replies are available when connected."; return@launch }
-        try {
-            val body = JsonObject().apply { addProperty("body", text.trim()) }
-            network.requestRaw("POST", "/api/stories/${story.id}/reply", body.toString())
-            closeStory()
-            notice = "Story reply sent."
-        } catch (e: Exception) { error = e.message ?: "Couldn't reply to this story." }
-    }
-
-    fun uploadAvatar(uri: Uri) = viewModelScope.launch {
-        try {
-            if (isPreview) {
-                user = user?.copy(avatarUrl = uri.toString())
-                notice = "Preview profile photo updated locally."
-                return@launch
-            }
-            if (user?.displayName.isNullOrBlank()) throw IllegalStateException("Set your display name before uploading an avatar.")
-            val resolver = getApplication<Application>().contentResolver
-            val mime = resolver.getType(uri) ?: "image/jpeg"
-            if (mime !in setOf("image/jpeg", "image/png", "image/webp")) throw IllegalArgumentException("Choose a JPEG, PNG or WebP image.")
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("Can't read selected image.")
-            if (bytes.size > 5 * 1024 * 1024) throw IllegalArgumentException("Profile photos must be 5 MB or smaller.")
-            isLoading = true
-            val mediaId = uploadRawMedia(bytes, "avatar", mime, "avatar", null)
-            val body = JsonObject().apply { addProperty("mediaId", mediaId) }
-            network.requestRaw("POST", "/api/auth/avatar", body.toString())
-            user = api.me().user
-            loadChatsInternal()
-            notice = "Profile photo updated."
-        } catch (e: Exception) { error = e.message ?: "Couldn't update your profile photo." }
-        finally { isLoading = false }
-    }
-
-    fun deleteAvatar() = viewModelScope.launch {
-        if (isPreview) { user = user?.copy(avatarUrl = null); notice = "Preview profile photo removed."; return@launch }
-        isLoading = true
-        try {
-            network.requestRaw("DELETE", "/api/auth/avatar")
-            user = api.me().user
-            loadChatsInternal()
-            notice = "Profile photo removed."
-        } catch (e: Exception) { error = e.message ?: "Couldn't remove your profile photo." }
-        finally { isLoading = false }
-    }
-
-    fun uploadPickedStory(uri: Uri) = viewModelScope.launch {
-        try {
-            if (user?.hasPassword != true) throw IllegalStateException("Create your account password to publish stories.")
-            val resolver = getApplication<Application>().contentResolver
-            val mime = resolver.getType(uri) ?: "image/jpeg"
-            val kind = when { mime.startsWith("image/") -> "photo"; mime.startsWith("video/") -> "video"; else -> throw IllegalArgumentException("Stories support photos and videos.") }
-            var fileName = "story"
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) fileName = c.getString(0) ?: fileName }
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("Can't read selected media.")
-            val maxBytes = if (kind == "photo") 10L * 1024L * 1024L else 25L * 1024L * 1024L
-            if (bytes.size.toLong() > maxBytes) throw IllegalArgumentException("This ${kind} exceeds the documented ${if (kind == "photo") "10 MB" else "25 MB"} limit.")
-            var duration: Long? = null
-            if (kind == "video") {
-                val retriever = MediaMetadataRetriever()
-                runCatching { retriever.setDataSource(getApplication<Application>(), uri); duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() }
-                runCatching { retriever.release() }
-            }
-            if (kind == "video" && (duration == null || duration!! <= 0L || duration!! > 180_000L)) {
-                throw IllegalArgumentException("Story videos must be 3 minutes or shorter and have a readable duration.")
-            }
-            isLoading = true
-            val mediaId = uploadRawMedia(bytes, kind, mime, fileName, duration)
-            val body = JsonObject().apply {
-                addProperty("mediaId", mediaId)
-                addProperty("caption", "")
-                addProperty("audience", "contacts")
-                addProperty("expiresInSeconds", 86400)
-            }
-            network.requestRaw("POST", "/api/stories", body.toString())
-            loadStoriesInternal()
-            notice = "Your story is live."
-        } catch (e: Exception) { error = e.message ?: "Couldn't publish your story." }
-        finally { isLoading = false }
-    }
-
-    fun openFeatureModule(module: FeatureModule) {
-        selectedFeatureModule = module
-        featureResponse = null
-        screen = Screen.FEATURE_MODULE
-        tab = MainTab.EXPLORE
-        val initialList = module.endpoints.firstOrNull { it.method == "GET" && !it.path.contains(":") && !it.path.contains("?") }
-        if (initialList != null) runFeatureRequest(initialList.method, initialList.path)
-        if (module.title == "Social & Profiles") loadSocialFeed()
-        if (module.title == "Voice & Video Calls") loadCallOverview()
-    }
-
-    fun backToFeatures() {
-        selectedFeatureModule = null
-        featureResponse = null
-        screen = Screen.FEATURES
-        tab = MainTab.EXPLORE
-    }
-
-    fun runFeatureRequest(method: String, path: String, body: String = "") = viewModelScope.launch {
-        if (isPreview) {
-            featureResponse = "Preview mode is local-only. Add the FChaT API key in local.properties to execute backend requests.\n\n$method $path"
-            return@launch
-        }
-        if (path.contains(Regex(":\\w+")) || path.contains(Regex("<[^>]+>"))) {
-            error = "Replace every :parameter and <placeholder> in the endpoint path with its real value first."
-            return@launch
-        }
-        if (body.isNotBlank()) {
-            val validJson = runCatching { JsonParser.parseString(body) }.isSuccess
-            if (!validJson) {
-                error = "The request body must be valid JSON."
-                return@launch
-            }
-        }
-        featureRequestLoading = true
-        error = null
-        try {
-            val response = network.requestRaw(method, path, body.takeIf { it.isNotBlank() })
-            val formatted = runCatching {
-                GsonBuilder().setPrettyPrinting().create().toJson(JsonParser.parseString(response))
-            }.getOrDefault(response)
-            featureResponse = "$method $path\n\n$formatted"
-            if (path == "/api/chats" || path.startsWith("/api/chats/")) runCatching { loadChatsInternal() }
-        } catch (e: Exception) {
-            error = e.message ?: "The FChaT request failed."
-            featureResponse = "$method $path\n\n${e.message ?: "Request failed"}"
-        } finally { featureRequestLoading = false }
-    }
-
-    fun searchAll(query: String) = viewModelScope.launch {
-        val clean = query.trim()
-        if (clean.isBlank()) { globalSearchChats = emptyList(); globalSearchMessages = emptyList(); return@launch }
-        if (isPreview) {
-            globalSearchChats = chats.filter { it.name.contains(clean, true) || it.lastMessage.orEmpty().contains(clean, true) }
-            globalSearchMessages = emptyList()
-            return@launch
-        }
-        try {
-            val raw = network.requestRaw("GET", "/api/search?q=${Uri.encode(clean)}")
-            val result = gson.fromJson(JsonParser.parseString(raw), GlobalSearchResponse::class.java)
-            globalSearchChats = result.chats
-            globalSearchMessages = result.messages
-        } catch (e: Exception) { error = e.message ?: "Search failed." }
-    }
-
-    fun openSearchResult(result: SearchMessage) = viewModelScope.launch {
-        val chat = chats.firstOrNull { it.id == result.chatId }
-            ?: Chat(id = result.chatId, kind = result.chatKind, name = result.chatName)
-        openChat(chat)
-        notice = "Search result · ${result.senderName} · ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(result.createdAt))}"
-    }
-
-    fun searchDiscover(query: String = "") = viewModelScope.launch {
-        if (isPreview) { discoverItems = emptyList(); return@launch }
-        try {
-            val path = if (query.isBlank()) "/api/discover" else "/api/discover?q=${Uri.encode(query.trim())}"
-            val raw = network.requestRaw("GET", path)
-            discoverItems = gson.fromJson(JsonParser.parseString(raw), DiscoverResponse::class.java).items
-        } catch (e: Exception) { error = e.message ?: "Couldn't load public communities." }
-    }
-
-    fun joinDiscover(item: DiscoverItem) = viewModelScope.launch {
-        if (isPreview) { notice = "Join public communities when connected to your account."; return@launch }
-        try {
-            network.requestRaw("POST", "/api/chats/${item.id}/join")
-            loadChatsInternal()
-            searchDiscover()
-            notice = "Joined ${item.name}."
-        } catch (e: Exception) { error = e.message ?: "Couldn't join this community." }
-    }
-
-    fun searchPeople(query: String) = viewModelScope.launch {
-        val clean = query.trim().removePrefix("@")
-        if (clean.isBlank()) { userSearchResults = emptyList(); return@launch }
-        if (isPreview) {
-            userSearchResults = listOf(
-                UserSearchItem("sara", "Sara", "sara", isContact = true),
-                UserSearchItem("alex", "Alex Morgan", "alex_m")
-            ).filter { it.username?.startsWith(clean, true) == true }
-            return@launch
-        }
-        try {
-            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
-            val raw = network.requestRaw("GET", "/api/users/search?q=$encoded")
-            userSearchResults = gson.fromJson(JsonParser.parseString(raw).asJsonObject, UserSearchResponse::class.java).users
-        } catch (e: Exception) { error = e.message ?: "Couldn't search for people." }
     }
 
     fun startConversation(result: UserSearchItem) = viewModelScope.launch {
@@ -651,81 +626,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val chat = api.createDirectChat(DirectChatRequest(result.id)).chat
             loadChatsInternal()
             openChat(chat)
-        } catch (e: Exception) { error = e.message ?: "Couldn't start this conversation." }
+        } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
-    }
-
-    fun loadSocialFeed() = viewModelScope.launch {
-        if (isPreview) {
-            socialPosts = listOf(
-                SocialPost("preview-post-1", "maya", "Maya Chen", "maya", body = "A little inspiration for today. Build something meaningful. ✨", likesCount = 24, liked = false, commentsCount = 4, createdAt = System.currentTimeMillis() - 3_600_000),
-                SocialPost("preview-post-2", "alex", "Alex Morgan", "alex_m", body = "Weekend plans are coming together!", likesCount = 11, liked = true, commentsCount = 2, createdAt = System.currentTimeMillis() - 8_400_000)
-            )
-            return@launch
-        }
-        try {
-            val raw = network.requestRaw("GET", "/api/feed?limit=20")
-            socialPosts = gson.fromJson(JsonParser.parseString(raw).asJsonObject, FeedResponse::class.java).posts
-        } catch (e: Exception) { error = e.message ?: "Couldn't load your feed." }
-    }
-
-    fun createSocialPost(bodyText: String) = viewModelScope.launch {
-        val clean = bodyText.trim()
-        if (clean.isBlank()) { error = "Write something before publishing."; return@launch }
-        if (isPreview) { notice = "Preview posts aren't published to the server."; return@launch }
-        try {
-            val body = JsonObject().apply { addProperty("body", clean); addProperty("visibility", "public") }
-            network.requestRaw("POST", "/api/posts", body.toString())
-            loadSocialFeed()
-            notice = "Your post is published."
-        } catch (e: Exception) { error = e.message ?: "Couldn't publish your post." }
-    }
-
-    fun togglePostLike(post: SocialPost) = viewModelScope.launch {
-        if (isPreview) {
-            socialPosts = socialPosts.map { if (it.id == post.id) it.copy(liked = !it.liked, likesCount = (it.likesCount + if (it.liked) -1 else 1).coerceAtLeast(0)) else it }
-            return@launch
-        }
-        try {
-            val raw = network.requestRaw("POST", "/api/posts/${post.id}/like")
-            val result = JsonParser.parseString(raw).asJsonObject
-            val liked = result.get("liked")?.asBoolean ?: !post.liked
-            val count = result.get("likesCount")?.asInt ?: post.likesCount
-            socialPosts = socialPosts.map { if (it.id == post.id) it.copy(liked = liked, likesCount = count) else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't update like." }
-    }
-
-    fun addPostComment(post: SocialPost, text: String) = viewModelScope.launch {
-        if (text.isBlank()) return@launch
-        if (isPreview) { notice = "Preview comments stay local."; return@launch }
-        try {
-            val body = JsonObject().apply { addProperty("body", text.trim()) }
-            network.requestRaw("POST", "/api/posts/${post.id}/comments", body.toString())
-            socialPosts = socialPosts.map { if (it.id == post.id) it.copy(commentsCount = it.commentsCount + 1) else it }
-            notice = "Comment added."
-        } catch (e: Exception) { error = e.message ?: "Couldn't add comment." }
-    }
-
-    fun loadCallOverview() = viewModelScope.launch {
-        if (isPreview) { callOverview = "Preview mode\nCalls are available after connecting your account."; return@launch }
-        try {
-            val active = network.requestRaw("GET", "/api/calls/active")
-            val scheduled = network.requestRaw("GET", "/api/calls/scheduled")
-            val history = network.requestRaw("GET", "/api/calls/history")
-            callOverview = "ACTIVE CALLS\n$active\n\nSCHEDULED CALLS\n$scheduled\n\nRECENT CALLS\n$history"
-        } catch (e: Exception) { callOverview = e.message ?: "Couldn't load calls." }
-    }
-
-    fun startCall(chatId: String, kind: String) = viewModelScope.launch {
-        if (isPreview) { notice = "Connect to FChaT to start a real call."; return@launch }
-        try {
-            val body = JsonObject().apply { addProperty("chatId", chatId); addProperty("kind", kind); addProperty("e2ee", true) }
-            val raw = network.requestRaw("POST", "/api/calls", body.toString())
-            val id = JsonParser.parseString(raw).asJsonObject.getAsJsonObject("call").get("id").asString
-            val join = network.requestRaw("POST", "/api/calls/$id/join", "{}")
-            callOverview = "CALL CREATED\n$raw\n\nJOINED\n$join\n\nThe server call session is active. WebRTC media still needs device/network setup."
-            notice = "Call session started."
-        } catch (e: Exception) { error = e.message ?: "Couldn't start this call." }
     }
 
     fun toggleChatArchive(chat: Chat) = viewModelScope.launch {
@@ -737,7 +639,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val body = JsonObject().apply { addProperty("archived", !chat.archived) }
             network.requestRaw("POST", "/api/chats/${chat.id}/archive", body.toString())
             loadChatsInternal()
-        } catch (e: Exception) { error = e.message ?: "Couldn't update archive state." }
+            notice = if (chat.archived) "Chat restored from archive." else "Chat archived."
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun toggleChatPin(chat: Chat) = viewModelScope.launch {
@@ -749,7 +652,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val body = JsonObject().apply { addProperty("pinned", !chat.pinned) }
             network.requestRaw("POST", "/api/chats/${chat.id}/pin", body.toString())
             loadChatsInternal()
-        } catch (e: Exception) { error = e.message ?: "Couldn't update pinned chat." }
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun toggleChatMute(chat: Chat) = viewModelScope.launch {
@@ -761,14 +664,32 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val body = JsonObject().apply { addProperty("muted", !chat.muted) }
             network.requestRaw("POST", "/api/chats/${chat.id}/mute", body.toString())
             loadChatsInternal()
-        } catch (e: Exception) { error = e.message ?: "Couldn't update chat notifications." }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun markChatUnread(chat: Chat) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("POST", "/api/chats/${chat.id}/unread", "{}")
+            loadChatsInternal()
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteChat(chat: Chat) = viewModelScope.launch {
+        if (isPreview) { chats = chats.filterNot { it.id == chat.id }; return@launch }
+        try {
+            network.requestRaw("DELETE", "/api/chats/${chat.id}")
+            chats = chats.filterNot { it.id == chat.id }
+            if (selectedChat?.id == chat.id) backToChats()
+            notice = "Chat deleted."
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun createGroupOrChannel(name: String, kind: String, visibility: String = "private") = viewModelScope.launch {
         val clean = name.trim()
         if (clean.isBlank()) { error = "Enter a name first."; return@launch }
         if (isPreview) { notice = "Connect your backend to create real communities."; return@launch }
-        isLoading = true
+        isLoading = true; error = null
         try {
             val body = JsonObject().apply {
                 addProperty("kind", kind)
@@ -779,7 +700,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val chat = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("chat"), Chat::class.java)
             loadChatsInternal()
             openChat(chat)
-        } catch (e: Exception) { error = e.message ?: "Couldn't create this chat." }
+        } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
     }
 
@@ -790,16 +711,16 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             error = "A poll needs a question and at least two different options."
             return@launch
         }
-        if (chat.kind == "fchat" || chat.kind == "channel" && chat.isOwner.not()) {
+        if (chat.kind == "fchat" || (chat.kind == "channel" && chat.isOwner.not())) {
             error = "You cannot create a poll in this chat."
             return@launch
         }
         if (isPreview) { notice = "Poll creation is available when connected to your FChaT account."; return@launch }
-        isLoading = true
+        isLoading = true; error = null
         try {
             val body = JsonObject().apply {
                 addProperty("question", question.trim())
-                add("options", com.google.gson.JsonArray().apply { options.forEach { add(it) } })
+                add("options", JsonArray().apply { options.forEach { add(it) } })
                 addProperty("anonymous", anonymous)
                 addProperty("quiz", false)
                 addProperty("multipleChoice", multipleChoice)
@@ -808,7 +729,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val posted = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("message"), Message::class.java)
             messages = (messages + posted).sortedBy { it.createdAt }
             notice = "Poll published."
-        } catch (e: Exception) { error = e.message ?: "Couldn't create this poll." }
+        } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
     }
 
@@ -818,12 +739,12 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isPreview) { notice = "Poll voting is available when connected."; return@launch }
         try {
             val body = JsonObject().apply {
-                add("optionIds", com.google.gson.JsonArray().apply { selectedOptionIds.forEach { add(it) } })
+                add("optionIds", JsonArray().apply { selectedOptionIds.forEach { add(it) } })
             }
             val raw = network.requestRaw("POST", "/api/polls/${poll.id}/vote", body.toString())
             val updated = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("message"), Message::class.java)
             messages = messages.map { if (it.id == updated.id) updated else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't submit your vote." }
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun closePoll(message: Message) = viewModelScope.launch {
@@ -833,17 +754,18 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val raw = network.requestRaw("POST", "/api/polls/$pollId/close")
             val updated = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("message"), Message::class.java)
             messages = messages.map { if (it.id == updated.id) updated else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't close this poll." }
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun editMessage(message: Message, newText: String) = viewModelScope.launch {
+        if (newText.isBlank()) { error = "Message text is empty."; return@launch }
         if (isPreview) { messages = messages.map { if (it.id == message.id) it.copy(body = newText, editedAt = System.currentTimeMillis()) else it }; return@launch }
         try {
             val body = JsonObject().apply { addProperty("body", newText) }
             val raw = network.requestRaw("PATCH", "/api/messages/${message.id}", body.toString())
             val updated = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("message"), Message::class.java)
             messages = messages.map { if (it.id == updated.id) updated else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't edit message." }
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun deleteMessage(message: Message) = viewModelScope.launch {
@@ -851,42 +773,54 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         try {
             network.requestRaw("DELETE", "/api/messages/${message.id}")
             messages = messages.map { if (it.id == message.id) it.copy(body = "", deletedAt = System.currentTimeMillis(), media = null) else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't delete message." }
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun reactToMessage(message: Message, emoji: String) = viewModelScope.launch {
-        if (isPreview) { notice = "Reactions are available when connected to your FChaT account."; return@launch }
+        if (isPreview) {
+            messages = messages.map { msg ->
+                if (msg.id != message.id) msg else {
+                    val existing = msg.reactions
+                    val mine = existing.any { it.emoji == emoji && it.mine }
+                    val next = if (mine) existing.filterNot { it.emoji == emoji && it.mine } else {
+                        val other = existing.firstOrNull { it.emoji == emoji }
+                        if (other != null) existing.map { if (it.emoji == emoji) it.copy(count = it.count + 1, mine = true) else it } else existing + MessageReaction(emoji, 1, true)
+                    }
+                    msg.copy(reactions = next)
+                }
+            }
+            return@launch
+        }
         try {
             val body = JsonObject().apply { addProperty("emoji", emoji) }
             val raw = network.requestRaw("POST", "/api/messages/${message.id}/reactions", body.toString())
             val updated = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("message"), Message::class.java)
             messages = messages.map { if (it.id == updated.id) updated else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't update reaction." }
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun pinMessage(message: Message, pin: Boolean) = viewModelScope.launch {
-        if (isPreview) { notice = "Message pinning is available when connected."; return@launch }
+        if (isPreview) { messages = messages.map { if (it.id == message.id) it.copy(pinnedAt = if (pin) System.currentTimeMillis() else null) else it }; return@launch }
         try {
             val method = if (pin) "POST" else "DELETE"
             val raw = network.requestRaw(method, "/api/messages/${message.id}/pin")
             val updated = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("message"), Message::class.java)
             messages = messages.map { if (it.id == updated.id) updated else it }
-        } catch (e: Exception) { error = e.message ?: "Couldn't update pinned message." }
+            selectedChat?.let { loadPinnedInternal(it.id) }
+        } catch (e: Exception) { error = readableError(e) }
     }
 
     fun forwardMessage(message: Message, targetChatIds: List<String>) = viewModelScope.launch {
-        if (targetChatIds.isEmpty()) { error = "Enter at least one destination chat ID."; return@launch }
+        if (targetChatIds.isEmpty()) { error = "Choose at least one chat."; return@launch }
         if (isPreview) { notice = "Forwarding is available when connected to your account."; return@launch }
         try {
             val body = JsonObject().apply {
-                val array = com.google.gson.JsonArray()
-                targetChatIds.take(10).forEach { array.add(it.trim()) }
-                add("toChatIds", array)
+                add("toChatIds", JsonArray().apply { targetChatIds.take(10).forEach { add(it.trim()) } })
             }
             network.requestRaw("POST", "/api/messages/${message.id}/forward", body.toString())
             notice = "Message forwarded."
-            refreshChats()
-        } catch (e: Exception) { error = e.message ?: "Couldn't forward this message." }
+            loadChatsInternal()
+        } catch (e: Exception) { error = readableError(e); }
     }
 
     fun sendTypingIndicator() {
@@ -897,7 +831,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         lastTypingSentAt = now
         socket?.send(JsonObject().apply { addProperty("type", "typing"); addProperty("chatId", chatId) }.toString())
     }
-    private var lastTypingSentAt = 0L
+
+    /* ---------------------------------------------------------- Media / voice */
 
     fun startVoiceRecording() {
         if (isPreview) { notice = "Voice recording needs a connected account."; return }
@@ -967,8 +902,6 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("Can't read selected file")
             if (sizeBytes < 0) sizeBytes = bytes.size.toLong()
-            // The generic Android file picker may return images, audio or video too.
-            // Preserve the API's distinction between uploaded audio/video and documents.
             val actualKind = when {
                 requestedKind == "video_note" && mime.startsWith("video/") -> "video_note"
                 mime.startsWith("image/") -> "photo"
@@ -1012,7 +945,6 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         val maxBytes = when (kind) {
             "photo" -> 10L * 1024L * 1024L
             "voice" -> 10L * 1024L * 1024L
-            "video", "audio", "document" -> 25L * 1024L * 1024L
             else -> 25L * 1024L * 1024L
         }
         if (bytes.size.toLong() > maxBytes) { error = "This file exceeds the documented upload limit."; return }
@@ -1034,18 +966,14 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val sent = gson.fromJson(JsonParser.parseString(sentRaw).asJsonObject.getAsJsonObject("message"), Message::class.java)
             messages = (messages.filterNot { it.clientId == sent.clientId } + sent).sortedBy { it.createdAt }
             loadChatsInternal()
-            notice = "${kind.replaceFirstChar { it.uppercase() }} sent."
-        } catch (e: Exception) { error = e.message ?: "Couldn't upload this file." }
+        } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
     }
 
     fun playVoiceMessage(message: Message) {
         val media = message.media ?: return
         val url = media.url ?: run { error = if (media.expired) "This voice message has expired." else "This voice message is not available."; return }
-        if (playingMediaMessageId == message.id) {
-            stopMediaPlayback()
-            return
-        }
+        if (playingMediaMessageId == message.id) { stopMediaPlayback(); return }
         stopMediaPlayback()
         runCatching {
             val player = MediaPlayer()
@@ -1083,6 +1011,634 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         playingMediaMessageId = null
     }
 
+    /* ---------------------------------------------------------- Stories / social */
+
+    fun refreshStories() = viewModelScope.launch {
+        if (isPreview) return@launch
+        try { loadStoriesInternal() } catch (e: Exception) { error = e.message ?: "Couldn't load stories." }
+    }
+
+    private suspend fun loadStoriesInternal() {
+        if (user?.hasPassword != true) return
+        val raw = network.requestRaw("GET", "/api/stories")
+        stories = gson.fromJson(raw, StoriesResponse::class.java).stories
+    }
+
+    fun openStory(story: Story) = viewModelScope.launch {
+        if (isPreview) { activeStory = story; return@launch }
+        try {
+            val raw = network.requestRaw("GET", "/api/stories/${story.id}")
+            val detail = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("story"), Story::class.java)
+            if (!detail.mine) runCatching { network.requestRaw("POST", "/api/stories/${story.id}/view") }
+            activeStory = detail.copy(viewed = true)
+            stories = stories.map { if (it.id == story.id) it.copy(viewed = true) else it }
+        } catch (e: Exception) { error = e.message ?: "Couldn't open this story." }
+    }
+
+    fun closeStory() { activeStory = null }
+
+    fun reactToStory(story: Story, emoji: String) = viewModelScope.launch {
+        if (isPreview) { notice = "Story reactions are available when connected."; return@launch }
+        try {
+            val body = JsonObject().apply { addProperty("emoji", emoji) }
+            val raw = network.requestRaw("POST", "/api/stories/${story.id}/reactions", body.toString())
+            val updated = gson.fromJson(JsonParser.parseString(raw).asJsonObject.getAsJsonObject("story"), Story::class.java)
+            activeStory = updated
+            stories = stories.map { if (it.id == updated.id) updated else it }
+        } catch (e: Exception) { error = e.message ?: "Couldn't react to this story." }
+    }
+
+    fun replyToStory(story: Story, text: String) = viewModelScope.launch {
+        if (isPreview) { notice = "Story replies are available when connected."; return@launch }
+        try {
+            val body = JsonObject().apply { addProperty("body", text.trim()) }
+            network.requestRaw("POST", "/api/stories/${story.id}/reply", body.toString())
+            closeStory()
+            notice = "Story reply sent."
+        } catch (e: Exception) { error = e.message ?: "Couldn't reply to this story." }
+    }
+
+    fun deleteStory(story: Story) = viewModelScope.launch {
+        if (isPreview) { stories = stories.filterNot { it.id == story.id }; return@launch }
+        try {
+            network.requestRaw("DELETE", "/api/stories/${story.id}")
+            stories = stories.filterNot { it.id == story.id }
+            if (activeStory?.id == story.id) activeStory = null
+            notice = "Story deleted."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun uploadPickedStory(uri: Uri) = viewModelScope.launch {
+        try {
+            if (isPreview) { notice = "Publishing stories needs a connected account."; return@launch }
+            if (user?.hasPassword != true) throw IllegalStateException("Create your account password to publish stories.")
+            val resolver = getApplication<Application>().contentResolver
+            val mime = resolver.getType(uri) ?: "image/jpeg"
+            val kind = when { mime.startsWith("image/") -> "photo"; mime.startsWith("video/") -> "video"; else -> throw IllegalArgumentException("Stories support photos and videos.") }
+            var fileName = "story"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) fileName = c.getString(0) ?: fileName }
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("Can't read selected media.")
+            val maxBytes = if (kind == "photo") 10L * 1024L * 1024L else 25L * 1024L * 1024L
+            if (bytes.size.toLong() > maxBytes) throw IllegalArgumentException("This ${kind} exceeds the ${if (kind == "photo") "10 MB" else "25 MB"} limit.")
+            var duration: Long? = null
+            if (kind == "video") {
+                val retriever = MediaMetadataRetriever()
+                runCatching { retriever.setDataSource(getApplication<Application>(), uri); duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() }
+                runCatching { retriever.release() }
+            }
+            if (kind == "video" && (duration == null || duration!! <= 0L || duration!! > 180_000L)) {
+                throw IllegalArgumentException("Story videos must be 3 minutes or shorter and have a readable duration.")
+            }
+            isLoading = true
+            val mediaId = uploadRawMedia(bytes, kind, mime, fileName, duration)
+            val body = JsonObject().apply {
+                addProperty("mediaId", mediaId)
+                addProperty("caption", "")
+                addProperty("audience", "contacts")
+                addProperty("expiresInSeconds", 86400)
+            }
+            network.requestRaw("POST", "/api/stories", body.toString())
+            loadStoriesInternal()
+            notice = "Your story is live."
+        } catch (e: Exception) { error = e.message ?: "Couldn't publish your story." }
+        finally { isLoading = false }
+    }
+
+    fun loadSocialFeed() = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            val raw = network.requestRaw("GET", "/api/feed?limit=20")
+            socialPosts = gson.fromJson(raw, FeedResponse::class.java).posts
+        } catch (e: Exception) { error = e.message ?: "Couldn't load your feed." }
+    }
+
+    fun createSocialPost(bodyText: String) = viewModelScope.launch {
+        val clean = bodyText.trim()
+        if (clean.isBlank()) { error = "Write something before publishing."; return@launch }
+        if (isPreview) { notice = "Preview posts aren't published to the server."; return@launch }
+        try {
+            val body = JsonObject().apply { addProperty("body", clean); addProperty("visibility", "public") }
+            network.requestRaw("POST", "/api/posts", body.toString())
+            loadSocialFeed()
+            notice = "Your post is published."
+        } catch (e: Exception) { error = e.message ?: "Couldn't publish your post." }
+    }
+
+    fun togglePostLike(post: SocialPost) = viewModelScope.launch {
+        if (isPreview) {
+            socialPosts = socialPosts.map { if (it.id == post.id) it.copy(liked = !it.liked, likesCount = (it.likesCount + if (it.liked) -1 else 1).coerceAtLeast(0)) else it }
+            return@launch
+        }
+        try {
+            val raw = network.requestRaw("POST", "/api/posts/${post.id}/like")
+            val result = JsonParser.parseString(raw).asJsonObject
+            val liked = result.get("liked")?.asBoolean ?: !post.liked
+            val count = result.get("likesCount")?.asInt ?: post.likesCount
+            socialPosts = socialPosts.map { if (it.id == post.id) it.copy(liked = liked, likesCount = count) else it }
+        } catch (e: Exception) { error = e.message ?: "Couldn't update like." }
+    }
+
+    fun addPostComment(post: SocialPost, text: String) = viewModelScope.launch {
+        if (text.isBlank()) return@launch
+        if (isPreview) { notice = "Preview comments stay local."; return@launch }
+        try {
+            val body = JsonObject().apply { addProperty("body", text.trim()) }
+            network.requestRaw("POST", "/api/posts/${post.id}/comments", body.toString())
+            socialPosts = socialPosts.map { if (it.id == post.id) it.copy(commentsCount = it.commentsCount + 1) else it }
+            notice = "Comment added."
+        } catch (e: Exception) { error = e.message ?: "Couldn't add comment." }
+    }
+
+    /* ---------------------------------------------------------- Calls */
+
+    fun loadCalls() = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            callsActive = gson.fromJson(network.requestRaw("GET", "/api/calls/active"), CallsResponse::class.java).calls
+            callsScheduled = gson.fromJson(network.requestRaw("GET", "/api/calls/scheduled"), CallsResponse::class.java).calls
+            callsHistory = gson.fromJson(network.requestRaw("GET", "/api/calls/history"), CallsResponse::class.java).calls
+        } catch (e: Exception) { error = e.message ?: "Couldn't load calls." }
+    }
+
+    fun startCall(chatId: String, kind: String) = viewModelScope.launch {
+        if (isPreview) { notice = "Connect to FChaT to start a real call."; return@launch }
+        try {
+            val body = JsonObject().apply { addProperty("chatId", chatId); addProperty("kind", kind); addProperty("e2ee", true) }
+            val raw = network.requestRaw("POST", "/api/calls", body.toString())
+            val id = JsonParser.parseString(raw).asJsonObject.getAsJsonObject("call").get("id").asString
+            network.requestRaw("POST", "/api/calls/$id/join", "{}")
+            loadCalls()
+            notice = "Call session started. Voice and video use the device WebRTC stack."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* ---------------------------------------------------------- Search / discover */
+
+    fun searchAll(query: String) = viewModelScope.launch {
+        val clean = query.trim()
+        if (clean.isBlank()) { globalSearchChats = emptyList(); globalSearchMessages = emptyList(); return@launch }
+        if (isPreview) {
+            globalSearchChats = chats.filter { it.name.contains(clean, true) || it.lastMessage.orEmpty().contains(clean, true) }
+            globalSearchMessages = emptyList()
+            return@launch
+        }
+        try {
+            val raw = network.requestRaw("GET", "/api/search?q=${Uri.encode(clean)}")
+            val result = gson.fromJson(raw, GlobalSearchResponse::class.java)
+            globalSearchChats = result.chats
+            globalSearchMessages = result.messages
+        } catch (e: Exception) { error = e.message ?: "Search failed." }
+    }
+
+    fun openSearchResult(result: SearchMessage) = viewModelScope.launch {
+        val chat = chats.firstOrNull { it.id == result.chatId }
+            ?: Chat(id = result.chatId, kind = result.chatKind, name = result.chatName)
+        openChat(chat)
+    }
+
+    fun searchDiscover(query: String = "") = viewModelScope.launch {
+        if (isPreview) { discoverItems = emptyList(); return@launch }
+        try {
+            val path = if (query.isBlank()) "/api/discover" else "/api/discover?q=${Uri.encode(query.trim())}"
+            discoverItems = gson.fromJson(network.requestRaw("GET", path), DiscoverResponse::class.java).items
+        } catch (e: Exception) { error = e.message ?: "Couldn't load public communities." }
+    }
+
+    fun joinDiscover(item: DiscoverItem) = viewModelScope.launch {
+        if (isPreview) { notice = "Join public communities when connected to your account."; return@launch }
+        try {
+            network.requestRaw("POST", "/api/chats/${item.id}/join")
+            loadChatsInternal()
+            searchDiscover()
+            notice = "Joined ${item.name}."
+        } catch (e: Exception) { error = e.message ?: "Couldn't join this community." }
+    }
+
+    fun searchPeople(query: String) = viewModelScope.launch {
+        val clean = query.trim().removePrefix("@")
+        if (clean.isBlank()) { userSearchResults = emptyList(); return@launch }
+        if (isPreview) {
+            userSearchResults = listOf(
+                UserSearchItem("sara", "Sara", "sara", isContact = true),
+                UserSearchItem("alex", "Alex Morgan", "alex_m")
+            ).filter { it.username?.startsWith(clean, true) == true }
+            return@launch
+        }
+        try {
+            val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+            val raw = network.requestRaw("GET", "/api/users/search?q=$encoded")
+            userSearchResults = gson.fromJson(raw, UserSearchResponse::class.java).users
+        } catch (e: Exception) { error = e.message ?: "Couldn't search for people." }
+    }
+
+    fun blockUser(userId: String) = viewModelScope.launch {
+        if (isPreview) { notice = "Blocking is available when connected."; return@launch }
+        try {
+            val body = JsonObject().apply { addProperty("userId", userId) }
+            network.requestRaw("POST", "/api/blocks", body.toString())
+            userSearchResults = userSearchResults.filterNot { it.id == userId }
+            blocks = gson.fromJson(network.requestRaw("GET", "/api/blocks"), BlocksResponse::class.java).blocks
+            notice = "User blocked."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun unblockUser(userId: String) = viewModelScope.launch {
+        if (isPreview) { notice = "Unblocking is available when connected."; return@launch }
+        try {
+            network.requestRaw("DELETE", "/api/blocks/$userId")
+            blocks = blocks.filterNot { it.id == userId }
+            notice = "User unblocked."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* ---------------------------------------------------------- Profile / avatar */
+
+    fun saveProfile(bio: String, emojiStatus: String) = viewModelScope.launch {
+        if (isPreview) { user = user?.copy(bio = bio, emojiStatus = emojiStatus); notice = "Preview profile updated."; return@launch }
+        isLoading = true; error = null
+        try {
+            val body = JsonObject().apply {
+                addProperty("bio", bio.trim().takeIf { it.isNotBlank() })
+                addProperty("emojiStatus", emojiStatus.trim().takeIf { it.isNotBlank() })
+            }
+            val raw = network.requestRaw("PATCH", "/api/profile", body.toString())
+            user = gson.fromJson(raw, UserResponse::class.java).user
+            notice = "Profile updated."
+        } catch (e: Exception) { error = readableError(e) }
+        finally { isLoading = false }
+    }
+
+    fun updateUsername(username: String) = viewModelScope.launch {
+        val clean = username.trim().removePrefix("@").lowercase()
+        if (clean.isBlank()) { error = "Enter a username."; return@launch }
+        if (isPreview) { user = user?.copy(username = clean); notice = "Preview username updated."; return@launch }
+        isLoading = true; error = null
+        try {
+            val body = JsonObject().apply { addProperty("username", clean) }
+            val raw = network.requestRaw("POST", "/api/auth/username", body.toString())
+            user = gson.fromJson(raw, UserResponse::class.java).user
+            notice = "Username updated."
+        } catch (e: Exception) { error = readableError(e) }
+        finally { isLoading = false }
+    }
+
+    fun uploadAvatar(uri: Uri) = viewModelScope.launch {
+        try {
+            if (isPreview) {
+                user = user?.copy(avatarUrl = uri.toString())
+                notice = "Preview profile photo updated locally."
+                return@launch
+            }
+            if (user?.displayName.isNullOrBlank()) throw IllegalStateException("Set your display name before uploading an avatar.")
+            val resolver = getApplication<Application>().contentResolver
+            val mime = resolver.getType(uri) ?: "image/jpeg"
+            if (mime !in setOf("image/jpeg", "image/png", "image/webp")) throw IllegalArgumentException("Choose a JPEG, PNG or WebP image.")
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("Can't read selected image.")
+            if (bytes.size > 5 * 1024 * 1024) throw IllegalArgumentException("Profile photos must be 5 MB or smaller.")
+            isLoading = true
+            val mediaId = uploadRawMedia(bytes, "avatar", mime, "avatar", null)
+            val body = JsonObject().apply { addProperty("mediaId", mediaId) }
+            network.requestRaw("POST", "/api/auth/avatar", body.toString())
+            user = api.me().user
+            loadChatsInternal()
+            notice = "Profile photo updated."
+        } catch (e: Exception) { error = e.message ?: "Couldn't update your profile photo." }
+        finally { isLoading = false }
+    }
+
+    fun deleteAvatar() = viewModelScope.launch {
+        if (isPreview) { user = user?.copy(avatarUrl = null); notice = "Preview profile photo removed."; return@launch }
+        isLoading = true
+        try {
+            network.requestRaw("DELETE", "/api/auth/avatar")
+            user = api.me().user
+            loadChatsInternal()
+            notice = "Profile photo removed."
+        } catch (e: Exception) { error = e.message ?: "Couldn't remove your profile photo." }
+        finally { isLoading = false }
+    }
+
+    /* ---------------------------------------------------------- Feature screens */
+
+    fun openFeature(title: String) {
+        selectedFeature = title
+        screen = Screen.FEATURE
+        tab = MainTab.EXPLORE
+        loadFeature(title)
+    }
+
+    fun backToExplore() {
+        selectedFeature = null
+        screen = Screen.EXPLORE
+        tab = MainTab.EXPLORE
+    }
+
+    private fun loadFeature(title: String) {
+        if (isPreview) return
+        viewModelScope.launch {
+            featureLoading = true
+            error = null
+            try {
+                when (title) {
+                    "Account & Security" -> loadAccountInternal()
+                    "People & Safety" -> { contacts = api.getContacts().contacts; loadBlocksInternal() }
+                    "Chats, Groups & Channels" -> searchDiscover("")
+                    "Media & Stickers" -> loadMediaInternal()
+                    "Organization" -> folders = gson.fromJson(network.requestRaw("GET", "/api/folders"), FoldersResponse::class.java).folders
+                    "Stories & Highlights" -> { loadStoriesInternal(); loadHighlightsInternal() }
+                    "Social & Profiles" -> loadSocialFeedInternal()
+                    "Voice & Video Calls" -> loadCallsInternal()
+                    "Notes, Tasks & Events" -> loadProductivityInternal()
+                    "Business Tools" -> loadBusinessInternal()
+                    "Bots" -> bots = gson.fromJson(network.requestRaw("GET", "/api/bots"), BotsResponse::class.java).bots
+                    "AI Assistant" -> {
+                        aiStatus = gson.fromJson(network.requestRaw("GET", "/api/ai/status"), AiStatus::class.java)
+                    }
+                    "Privacy & Encryption" -> loadPrivacyInternal()
+                }
+            } catch (e: Exception) { error = readableError(e) }
+            finally { featureLoading = false }
+        }
+    }
+
+    private suspend fun loadAccountInternal() {
+        sessions = gson.fromJson(network.requestRaw("GET", "/api/auth/sessions"), SessionsResponse::class.java).sessions
+        securityEvents = gson.fromJson(network.requestRaw("GET", "/api/security/log"), SecurityLogResponse::class.java).events
+    }
+
+    private suspend fun loadBlocksInternal() {
+        blocks = gson.fromJson(network.requestRaw("GET", "/api/blocks"), BlocksResponse::class.java).blocks
+    }
+
+    private suspend fun loadMediaInternal() {
+        mediaUsage = gson.fromJson(network.requestRaw("GET", "/api/media/usage"), MediaUsage::class.java)
+        stickerPacks = gson.fromJson(network.requestRaw("GET", "/api/sticker-packs/installed"), StickerPacksResponse::class.java).packs
+    }
+
+    private suspend fun loadHighlightsInternal() {
+        highlights = gson.fromJson(network.requestRaw("GET", "/api/highlights"), HighlightsResponse::class.java).highlights
+    }
+
+    private suspend fun loadSocialFeedInternal() {
+        socialPosts = gson.fromJson(network.requestRaw("GET", "/api/feed?limit=20"), FeedResponse::class.java).posts
+    }
+
+    private suspend fun loadCallsInternal() {
+        callsActive = gson.fromJson(network.requestRaw("GET", "/api/calls/active"), CallsResponse::class.java).calls
+        callsScheduled = gson.fromJson(network.requestRaw("GET", "/api/calls/scheduled"), CallsResponse::class.java).calls
+        callsHistory = gson.fromJson(network.requestRaw("GET", "/api/calls/history"), CallsResponse::class.java).calls
+    }
+
+    private suspend fun loadProductivityInternal() {
+        notes = gson.fromJson(network.requestRaw("GET", "/api/notes"), NotesResponse::class.java).notes
+        taskLists = gson.fromJson(network.requestRaw("GET", "/api/lists"), ListsResponse::class.java).lists
+        events = gson.fromJson(network.requestRaw("GET", "/api/events?upcoming=true"), EventsResponse::class.java).events
+    }
+
+    private suspend fun loadBusinessInternal() {
+        autoReplies = gson.fromJson(network.requestRaw("GET", "/api/business/auto-replies"), AutoRepliesResponse::class.java).autoReplies
+        businessLabels = gson.fromJson(network.requestRaw("GET", "/api/business/labels"), LabelsResponse::class.java).labels
+    }
+
+    private suspend fun loadPrivacyInternal() {
+        privacy = gson.fromJson(network.requestRaw("GET", "/api/privacy"), PrivacyResponse::class.java).privacy
+        e2eeStatus = gson.fromJson(network.requestRaw("GET", "/api/e2ee/status"), E2eeStatus::class.java)
+    }
+
+    fun revokeSession(id: String) = viewModelScope.launch {
+        if (isPreview) { sessions = sessions.filterNot { it.id == id }; return@launch }
+        try {
+            network.requestRaw("DELETE", "/api/auth/sessions/$id")
+            sessions = sessions.filterNot { it.id == id }
+            notice = "Session signed out."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* Notes */
+    fun addNote(title: String, body: String) = viewModelScope.launch {
+        if (title.isBlank() && body.isBlank()) { error = "Write a title or note text."; return@launch }
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("title", title.trim()); addProperty("body", body.trim()); addProperty("pinned", false) }
+            network.requestRaw("POST", "/api/notes", json.toString())
+            notes = gson.fromJson(network.requestRaw("GET", "/api/notes"), NotesResponse::class.java).notes
+            notice = "Note saved."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteNote(note: Note) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("DELETE", "/api/notes/${note.id}")
+            notes = notes.filterNot { it.id == note.id }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun toggleNotePin(note: Note) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("pinned", !note.pinned) }
+            network.requestRaw("PATCH", "/api/notes/${note.id}", json.toString())
+            notes = gson.fromJson(network.requestRaw("GET", "/api/notes"), NotesResponse::class.java).notes
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* Task lists */
+    fun addTaskList(title: String) = viewModelScope.launch {
+        if (title.trim().isBlank()) { error = "Enter a list title."; return@launch }
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("title", title.trim()) }
+            network.requestRaw("POST", "/api/lists", json.toString())
+            taskLists = gson.fromJson(network.requestRaw("GET", "/api/lists"), ListsResponse::class.java).lists
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteTaskList(list: TaskList) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("DELETE", "/api/lists/${list.id}")
+            taskLists = taskLists.filterNot { it.id == list.id }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun addTaskItem(list: TaskList, text: String) = viewModelScope.launch {
+        if (text.trim().isBlank()) return@launch
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("text", text.trim()) }
+            network.requestRaw("POST", "/api/lists/${list.id}/items", json.toString())
+            taskLists = gson.fromJson(network.requestRaw("GET", "/api/lists"), ListsResponse::class.java).lists
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun toggleTaskItem(list: TaskList, item: TaskItem) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("done", !item.done) }
+            network.requestRaw("PATCH", "/api/lists/${list.id}/items/${item.id}", json.toString())
+            taskLists = gson.fromJson(network.requestRaw("GET", "/api/lists"), ListsResponse::class.java).lists
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* Events */
+    fun addEvent(title: String, location: String) = viewModelScope.launch {
+        if (title.trim().isBlank()) { error = "Enter an event title."; return@launch }
+        if (isPreview) return@launch
+        val startsAt = System.currentTimeMillis() + 3_600_000L
+        try {
+            val json = JsonObject().apply {
+                addProperty("title", title.trim())
+                addProperty("description", "")
+                addProperty("location", location.trim())
+                addProperty("startsAt", startsAt)
+                addProperty("endsAt", startsAt + 3_600_000L)
+            }
+            network.requestRaw("POST", "/api/events", json.toString())
+            events = gson.fromJson(network.requestRaw("GET", "/api/events?upcoming=true"), EventsResponse::class.java).events
+            notice = "Event added."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteEvent(event: EventInfo) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("DELETE", "/api/events/${event.id}")
+            events = events.filterNot { it.id == event.id }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* Business */
+    fun addAutoReply(keyword: String, reply: String) = viewModelScope.launch {
+        if (keyword.trim().isBlank() || reply.trim().isBlank()) { error = "Enter a keyword and a reply."; return@launch }
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("keyword", keyword.trim()); addProperty("reply", reply.trim()) }
+            network.requestRaw("POST", "/api/business/auto-replies", json.toString())
+            autoReplies = gson.fromJson(network.requestRaw("GET", "/api/business/auto-replies"), AutoRepliesResponse::class.java).autoReplies
+            notice = "Auto reply added."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteAutoReply(reply: AutoReplyInfo) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("DELETE", "/api/business/auto-replies/${reply.id}")
+            autoReplies = autoReplies.filterNot { it.id == reply.id }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun addBusinessLabel(name: String) = viewModelScope.launch {
+        if (name.trim().isBlank()) { error = "Enter a label name."; return@launch }
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("name", name.trim()) }
+            network.requestRaw("POST", "/api/business/labels", json.toString())
+            businessLabels = gson.fromJson(network.requestRaw("GET", "/api/business/labels"), LabelsResponse::class.java).labels
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteBusinessLabel(label: BusinessLabel) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("DELETE", "/api/business/labels/${label.id}")
+            businessLabels = businessLabels.filterNot { it.id == label.id }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* Bots */
+    fun createBot(name: String, username: String, description: String) = viewModelScope.launch {
+        val cleanName = name.trim()
+        val cleanUser = username.trim().removePrefix("@").lowercase()
+        if (cleanName.isBlank()) { error = "Enter a bot name."; return@launch }
+        if (!Regex("^[a-z][a-z0-9_]{2,31}$").matches(cleanUser)) { error = "Username: 3–32 chars, start with a letter, use a–z, 0–9 and _."; return@launch }
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply {
+                addProperty("name", cleanName)
+                addProperty("username", cleanUser)
+                addProperty("description", description.trim())
+                addProperty("about", "")
+                add("commands", JsonArray())
+            }
+            val raw = network.requestRaw("POST", "/api/bots", json.toString())
+            val created = gson.fromJson(raw, BotCreateResponse::class.java)
+            bots = gson.fromJson(network.requestRaw("GET", "/api/bots"), BotsResponse::class.java).bots
+            notice = if (!created.token.isNullOrBlank()) "Bot created. Token (shown once): ${created.token}" else "Bot created."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteBot(bot: BotInfo) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("DELETE", "/api/bots/${bot.id}")
+            bots = bots.filterNot { it.id == bot.id }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* Folders */
+    fun createFolder(name: String) = viewModelScope.launch {
+        if (name.trim().isBlank()) { error = "Enter a folder name."; return@launch }
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("name", name.trim()); addProperty("icon", "📁"); add("includeRule", JsonObject()) }
+            network.requestRaw("POST", "/api/folders", json.toString())
+            folders = gson.fromJson(network.requestRaw("GET", "/api/folders"), FoldersResponse::class.java).folders
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun deleteFolder(folder: FolderInfo) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            network.requestRaw("DELETE", "/api/folders/${folder.id}")
+            folders = folders.filterNot { it.id == folder.id }
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* AI */
+    fun askAi(prompt: String) = viewModelScope.launch {
+        val clean = prompt.trim()
+        if (clean.isBlank() || aiBusy) return@launch
+        if (isPreview) { notice = "AI Assistant needs a connected account."; return@launch }
+        aiBusy = true; error = null
+        try {
+            val json = JsonObject().apply { addProperty("prompt", clean) }
+            val answer = gson.fromJson(network.requestRaw("POST", "/api/ai/assistant", json.toString()), AiAnswer::class.java).answer
+            aiTurns = aiTurns + AiTurn(clean, answer)
+        } catch (e: Exception) { error = readableError(e) }
+        finally { aiBusy = false }
+    }
+
+    /* Privacy */
+    fun updatePrivacyBool(key: String, value: Boolean) = viewModelScope.launch {
+        if (isPreview) { privacy = privacy?.copy(readReceipts = if (key == "readReceipts") value else privacy?.readReceipts ?: true); return@launch }
+        try {
+            val json = JsonObject().apply { addProperty(key, value) }
+            privacy = gson.fromJson(network.requestRaw("PATCH", "/api/privacy", json.toString()), PrivacyResponse::class.java).privacy
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun updatePrivacyChoice(key: String, value: String) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty(key, value) }
+            privacy = gson.fromJson(network.requestRaw("PATCH", "/api/privacy", json.toString()), PrivacyResponse::class.java).privacy
+            e2eeStatus = gson.fromJson(network.requestRaw("GET", "/api/e2ee/status"), E2eeStatus::class.java)
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    fun setPrivateMode(enabled: Boolean) = viewModelScope.launch {
+        if (isPreview) return@launch
+        try {
+            val json = JsonObject().apply { addProperty("enabled", enabled) }
+            privacy = gson.fromJson(network.requestRaw("POST", "/api/privacy/private-mode", json.toString()), PrivacyResponse::class.java).privacy
+            e2eeStatus = gson.fromJson(network.requestRaw("GET", "/api/e2ee/status"), E2eeStatus::class.java)
+            notice = if (enabled) "Private mode is on." else "Private mode is off."
+        } catch (e: Exception) { error = readableError(e) }
+    }
+
+    /* ---------------------------------------------------------- Realtime */
+
     private fun connectSocket() {
         if (isPreview || user?.displayName.isNullOrBlank()) return
         socket?.cancel()
@@ -1093,9 +1649,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
                 reconnectJob?.cancel()
                 viewModelScope.launch { refreshAfterReconnect() }
             }
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                handleSocketEvent(text)
-            }
+            override fun onMessage(webSocket: WebSocket, text: String) { handleSocketEvent(text) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 isConnected = false
                 if (code == 4001) viewModelScope.launch { logout() }
@@ -1123,7 +1677,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             val page = api.getMessages(open.id, 50)
             selectedChat = page.chat ?: open
-            messages = page.messages
+            messages = page.messages.sortedBy { it.createdAt }
             hasMoreMessages = page.hasMore
         }
     }
@@ -1136,8 +1690,9 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
                     val incoming = gson.fromJson(json.getAsJsonObject("message"), Message::class.java)
                     if (selectedChat?.id == incoming.chatId && messages.none { it.id == incoming.id }) {
                         messages = (messages.filterNot { it.clientId != null && it.clientId == incoming.clientId } + incoming).sortedBy { it.createdAt }
+                        viewModelScope.launch { runCatching { api.markRead(incoming.chatId) } }
                     }
-                    viewModelScope.launch { refreshChats() }
+                    viewModelScope.launch { runCatching { loadChatsInternal() } }
                 }
                 "message.updated" -> {
                     val updated = gson.fromJson(json.getAsJsonObject("message"), Message::class.java)
@@ -1184,29 +1739,33 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                "call.incoming" -> {
-                    notice = "Incoming FChaT call · open Calls to review it."
-                    viewModelScope.launch { loadCallOverview() }
-                }
+                "call.incoming" -> notice = "Incoming FChaT call · open Calls to review it."
+                "call.ended", "call.joined", "call.left" -> viewModelScope.launch { runCatching { loadCallsInternal() } }
             }
         }
     }
 
+    /* ---------------------------------------------------------- Errors */
+
+    private fun apiError(throwable: Throwable): ApiError? {
+        if (throwable !is HttpException) return null
+        val body = runCatching { throwable.response()?.errorBody()?.string() }.getOrNull() ?: return null
+        return runCatching { Gson().fromJson(body, ApiError::class.java) }.getOrNull()
+    }
+
     private fun isApiGateFailure(throwable: Throwable): Boolean {
-        if (throwable !is HttpException) return false
-        val body = runCatching { throwable.response()?.errorBody()?.string() }.getOrNull()
-        val parsed = runCatching { Gson().fromJson(body, ApiError::class.java) }.getOrNull()
+        val parsed = apiError(throwable)
         return parsed?.code in setOf("api_key_required", "client_not_allowed", "api_not_configured")
     }
 
-    private fun readableError(throwable: Throwable): String {
+    private fun readableError(throwable: Throwable, parsed: ApiError? = null): String {
         if (throwable is HttpException) {
-            val body = runCatching { throwable.response()?.errorBody()?.string() }.getOrNull()
-            val parsed = runCatching { Gson().fromJson(body, ApiError::class.java) }.getOrNull()
-            if (parsed?.code in setOf("api_key_required", "client_not_allowed", "api_not_configured")) {
+            val api = parsed ?: apiError(throwable)
+            if (api?.code in setOf("api_key_required", "client_not_allowed", "api_not_configured")) {
                 return "The FChaT app connection is not configured correctly. Check the app API key and client settings."
             }
-            return parsed?.error ?: when (throwable.code()) {
+            if (!api?.error.isNullOrBlank()) return api?.error.orEmpty()
+            return when (throwable.code()) {
                 401 -> "Your session has expired. Please sign in again."
                 403 -> "This action is not available for your account yet."
                 429 -> "You're doing that too quickly. Please try again shortly."
@@ -1226,6 +1785,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         reconnectJob?.cancel()
         super.onCleared()
     }
+
+    /* ---------------------------------------------------------- Preview data */
 
     private fun previewChats() = listOf(
         Chat("preview-sara", "direct", "Sara", "That sounds perfect! ✨", lastMessageAt = System.currentTimeMillis() - 3 * 60_000, unreadCount = 2, peer = ChatPeer("sara", "Sara", lastSeenAt = System.currentTimeMillis() - 30_000)),
@@ -1248,3 +1809,6 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 }
+
+/** One question and answer in the local AI Assistant view. */
+data class AiTurn(val question: String, val answer: String)

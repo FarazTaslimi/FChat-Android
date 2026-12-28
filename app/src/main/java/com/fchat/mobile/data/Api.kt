@@ -43,6 +43,12 @@ interface FChatApi {
     @POST("api/auth/password")
     suspend fun createPassword(@Body body: PasswordRequest): UserResponse
 
+    @POST("api/auth/password/reset/start")
+    suspend fun startPasswordReset(@Body body: EmailRequest): AuthStartResponse
+
+    @POST("api/auth/password/reset/verify")
+    suspend fun verifyPasswordReset(@Body body: PasswordResetRequest): OkResponse
+
     @GET("api/chats")
     suspend fun getChats(): ChatsResponse
 
@@ -77,6 +83,8 @@ interface FChatApi {
 }
 
 data class SendMessageResponse(val message: Message)
+
+data class PasswordResetRequest(val email: String, val code: String, val password: String)
 
 class ApiGateInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {

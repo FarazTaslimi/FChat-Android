@@ -1,55 +1,66 @@
 package com.fchat.mobile.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.Manifest
-import android.content.pm.PackageManager
-import android.content.Intent
-import android.provider.MediaStore
-import androidx.core.content.ContextCompat
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material3.ExperimentalMaterial3Api
+import com.fchat.mobile.data.CallInfo
 import com.fchat.mobile.data.Chat
 import com.fchat.mobile.data.Contact
 import com.fchat.mobile.data.Message
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlin.math.abs
+import com.fchat.mobile.data.MessageReaction
+import com.fchat.mobile.data.UserSearchItem
+import kotlin.math.roundToInt
 
 @Composable
 fun FChatApp(vm: FChatViewModel) {
@@ -70,9 +81,12 @@ fun FChatApp(vm: FChatViewModel) {
                 onReply = { text -> vm.replyToStory(story, text) }
             )
         }
+        if (vm.loginPasswordPrompt) EmailCodePasswordDialog(vm)
+        if (vm.resetDialogOpen) PasswordResetDialog(vm)
         AnimatedVisibility(
             visible = vm.error != null || vm.notice != null,
             modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = if (vm.screen in setOf(FChatViewModel.Screen.EMAIL, FChatViewModel.Screen.CODE, FChatViewModel.Screen.DISPLAY_NAME)) 20.dp else 92.dp)
         ) {
             val message = vm.error ?: vm.notice ?: ""
             Row(
@@ -89,7 +103,8 @@ fun FChatApp(vm: FChatViewModel) {
                 Icon(
                     if (vm.error != null) Icons.Outlined.Info else Icons.Outlined.AutoAwesome,
                     contentDescription = null,
-                    tint = if (vm.error != null) Color(0xFFFF9DAE) else FChatColors.PurpleBright
+                    tint = if (vm.error != null) Color(0xFFFF9DAE) else FChatColors.PurpleBright,
+                    modifier = Modifier.size(19.dp)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(message, color = FChatColors.Text, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -125,75 +140,93 @@ private fun AmbientBackdrop() {
     }
 }
 
+/* --------------------------------------------------------------- Auth screens */
+
 @Composable
 private fun EmailScreen(vm: FChatViewModel) {
-    var email by remember { mutableStateOf(vm.email) }
     Column(
         modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 26.dp),
+            .padding(horizontal = 26.dp).verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.weight(0.7f))
+        Spacer(Modifier.height(72.dp))
         BrandMark(size = 82.dp)
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(22.dp))
         Text("FChaT", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = FChatColors.Text)
         Text("Your world, in one place.", color = FChatColors.Muted, fontSize = 14.sp)
-        Spacer(Modifier.height(48.dp))
+        Spacer(Modifier.height(44.dp))
         Column(Modifier.fillMaxWidth()) {
             Text("Welcome back", fontSize = 25.sp, fontWeight = FontWeight.SemiBold, color = FChatColors.Text)
             Spacer(Modifier.height(7.dp))
             Text("Sign in or create your account with your email.", color = FChatColors.Muted, fontSize = 13.sp)
             Spacer(Modifier.height(22.dp))
             FChatTextField(
-                value = email,
-                onValueChange = { email = it; vm.setEmail(it) },
+                value = vm.email,
+                onValueChange = { vm.updateEmailInput(it) },
                 hint = "Email address",
                 leading = { Icon(Icons.Outlined.MailOutline, null, tint = FChatColors.Muted) },
                 keyboardType = KeyboardType.Email
             )
             Spacer(Modifier.height(16.dp))
-            PrimaryButton("Continue", vm.isLoading, Modifier.fillMaxWidth()) { vm.setEmail(email); vm.startLogin() }
-            Spacer(Modifier.height(18.dp))
-            Text("We'll send you a secure 6-digit sign-in code.", color = FChatColors.Faint, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            PrimaryButton("Continue", vm.isLoading, Modifier.fillMaxWidth()) { vm.startLogin() }
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = { vm.openPasswordReset() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Forgot password?", color = FChatColors.PurpleBright, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("We send a secure 6-digit sign-in code.", color = FChatColors.Faint, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(54.dp))
         Text("PRIVATE CONVERSATIONS · YOUR PEOPLE · YOUR SPACE", color = FChatColors.Faint, fontSize = 9.sp, letterSpacing = 1.1.sp)
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
 private fun CodeScreen(vm: FChatViewModel) {
-    var code by remember { mutableStateOf("") }
     Column(
-        modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
+        modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp).verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.backToEmail() }) { Icon(Icons.Outlined.ArrowBack, "Back", tint = FChatColors.Text) }
             Text("Verify email", color = FChatColors.Text, fontWeight = FontWeight.SemiBold)
         }
-        Spacer(Modifier.weight(0.45f))
+        Spacer(Modifier.height(42.dp))
         BrandMark(size = 68.dp)
-        Spacer(Modifier.height(25.dp))
-        Text("Check your inbox", fontSize = 27.sp, color = FChatColors.Text, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(24.dp))
+        Text(if (vm.emailCodeRequested) "Check your email" else "Enter your code", fontSize = 27.sp, color = FChatColors.Text, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
-        Text("Enter the 6-digit code sent to", color = FChatColors.Muted, fontSize = 13.sp)
+        Text(if (vm.emailCodeRequested) "Enter the 6-digit code sent to" else "Enter the 6-digit code sent to your device or email", color = FChatColors.Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(3.dp))
         Text(vm.email, color = FChatColors.Lavender, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(26.dp))
         FChatTextField(
-            value = code,
-            onValueChange = { code = it.filter(Char::isDigit).take(6); vm.setCode(code) },
+            value = vm.code,
+            onValueChange = { vm.updateCodeInput(it) },
             hint = "6-digit code",
             leading = { Icon(Icons.Outlined.Lock, null, tint = FChatColors.Muted) },
             keyboardType = KeyboardType.Number
         )
         Spacer(Modifier.height(16.dp))
-        PrimaryButton("Verify and continue", vm.isLoading, Modifier.fillMaxWidth()) { vm.setCode(code); vm.verifyCode() }
-        TextButton(onClick = { vm.resendCode() }, modifier = Modifier.padding(top = 8.dp)) {
-            Text("Resend code", color = FChatColors.PurpleBright)
+        PrimaryButton("Verify and continue", vm.isLoading, Modifier.fillMaxWidth()) { vm.verifyCode() }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { vm.resendCode() }) { Text("Resend code", color = FChatColors.PurpleBright, fontSize = 12.sp) }
+            if (!vm.emailCodeRequested) {
+                TextButton(onClick = { vm.openEmailCodePrompt() }) { Text("Send code to email", color = FChatColors.PurpleBright, fontSize = 12.sp) }
+            }
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(16.dp))
+        GlassCard(Modifier.fillMaxWidth(), radius = 18.dp, innerPadding = 13.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Info, null, tint = FChatColors.Lavender, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    "A code can go to an active FChaT device or to your email. If you set a password, the app asks for it before sending an email code.",
+                    color = FChatColors.Muted, fontSize = 10.sp, lineHeight = 15.sp
+                )
+            }
+        }
     }
 }
 
@@ -201,10 +234,10 @@ private fun CodeScreen(vm: FChatViewModel) {
 private fun DisplayNameScreen(vm: FChatViewModel) {
     var name by remember { mutableStateOf("") }
     Column(
-        modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
+        modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp).verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.weight(0.65f))
+        Spacer(Modifier.height(70.dp))
         BrandMark(size = 76.dp)
         Spacer(Modifier.height(24.dp))
         Text("Make it yours", fontSize = 29.sp, fontWeight = FontWeight.Bold, color = FChatColors.Text)
@@ -214,9 +247,63 @@ private fun DisplayNameScreen(vm: FChatViewModel) {
         FChatTextField(name, { name = it }, "Display name", leading = { Icon(Icons.Outlined.PersonOutline, null, tint = FChatColors.Muted) })
         Spacer(Modifier.height(16.dp))
         PrimaryButton("Continue", vm.isLoading, Modifier.fillMaxWidth()) { vm.submitDisplayName(name) }
-        Spacer(Modifier.weight(1f))
     }
 }
+
+@Composable
+private fun EmailCodePasswordDialog(vm: FChatViewModel) {
+    var password by remember(vm.loginPasswordPrompt) { mutableStateOf("") }
+    GlassDialog(
+        onDismiss = { vm.dismissLoginPasswordPrompt() },
+        title = "Send code to email",
+        confirmLabel = if (vm.isLoading) "Sending…" else "Send code",
+        confirmEnabled = !vm.isLoading,
+        onConfirm = { vm.requestEmailCode(password) }
+    ) {
+        Text("Enter your account password. If this account has no password, leave this empty.", color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+        Spacer(Modifier.height(12.dp))
+        FChatTextField(password, { password = it }, "Account password (if you set one)", keyboardType = KeyboardType.Password, password = true)
+        if (vm.error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(vm.error.orEmpty(), color = Color(0xFFFF9DAE), fontSize = 11.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+@Composable
+private fun PasswordResetDialog(vm: FChatViewModel) {
+    var resetEmail by remember { mutableStateOf(vm.resetEmail) }
+    var resetCode by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    GlassDialog(
+        onDismiss = { vm.closePasswordReset() },
+        title = if (vm.passwordResetStep == 1) "Reset password" else "Enter reset code",
+        confirmLabel = if (vm.isLoading) "Please wait…" else if (vm.passwordResetStep == 1) "Send code" else "Change password",
+        confirmEnabled = !vm.isLoading,
+        onConfirm = {
+            if (vm.passwordResetStep == 1) vm.requestPasswordReset(resetEmail)
+            else vm.verifyPasswordReset(resetCode, newPassword)
+        }
+    ) {
+        if (vm.passwordResetStep == 1) {
+            Text("We send a reset code to your email if this account has a password.", color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Spacer(Modifier.height(12.dp))
+            FChatTextField(resetEmail, { resetEmail = it }, "Email address", keyboardType = KeyboardType.Email)
+        } else {
+            Text("Enter the code sent to $resetEmail and choose a new password.", color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Spacer(Modifier.height(12.dp))
+            FChatTextField(resetCode, { resetCode = it.filter(Char::isDigit).take(6) }, "6-digit code", keyboardType = KeyboardType.Number)
+            Spacer(Modifier.height(10.dp))
+            FChatTextField(newPassword, { newPassword = it }, "New password (8+ characters)", keyboardType = KeyboardType.Password, password = true)
+        }
+        if (vm.error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(vm.error.orEmpty(), color = Color(0xFFFF9DAE), fontSize = 11.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+/* --------------------------------------------------------------- Main shell */
 
 @Composable
 private fun MainShell(vm: FChatViewModel) {
@@ -226,8 +313,8 @@ private fun MainShell(vm: FChatViewModel) {
                 FChatViewModel.Screen.CALLS -> CallsScreen(vm)
                 FChatViewModel.Screen.PEOPLE -> PeopleScreen(vm)
                 FChatViewModel.Screen.SETTINGS -> SettingsScreen(vm)
-                FChatViewModel.Screen.FEATURES -> FeatureHubScreen(vm)
-                FChatViewModel.Screen.FEATURE_MODULE -> FeatureModuleScreen(vm)
+                FChatViewModel.Screen.EXPLORE -> ExploreScreen(vm)
+                FChatViewModel.Screen.FEATURE -> FeatureModuleScreen(vm)
                 else -> ChatsScreen(vm)
             }
         }
@@ -235,123 +322,146 @@ private fun MainShell(vm: FChatViewModel) {
     }
 }
 
+/* --------------------------------------------------------------- Chats list */
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatsScreen(vm: FChatViewModel) {
     var query by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
     var activeFilter by remember { mutableStateOf("All") }
     var showNewMenu by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var createKind by remember { mutableStateOf("group") }
     var createName by remember { mutableStateOf("") }
     var createVisibility by remember { mutableStateOf("private") }
-    val filters = listOf("All", "Unread", "Groups", "Channels")
+    val filters = listOf("All", "Unread", "Groups", "Channels", "Archived")
+    val archivedCount = vm.chats.count { it.archived }
     val filtered = vm.chats.filter { chat ->
         val matchesQuery = query.isBlank() || chat.name.contains(query, true) || (chat.lastMessage ?: "").contains(query, true)
         val matchesFilter = when (activeFilter) {
-            "Unread" -> chat.unreadCount > 0
-            "Groups" -> chat.kind == "group"
-            "Channels" -> chat.kind == "channel"
-            else -> true
+            "Unread" -> chat.unreadCount > 0 && !chat.archived
+            "Groups" -> chat.kind == "group" && !chat.archived
+            "Channels" -> chat.kind == "channel" && !chat.archived
+            "Archived" -> chat.archived
+            else -> !chat.archived
         }
-        matchesQuery && matchesFilter && !chat.archived
-    }
+        matchesQuery && matchesFilter
+    }.sortedWith(compareByDescending<Chat> { it.pinned }.thenByDescending { it.lastMessageAt ?: it.updatedAt ?: 0L })
+
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 22.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BrandMark(size = 43.dp)
+            BrandMark(size = 42.dp)
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Text("FChaT", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = FChatColors.Text, letterSpacing = (-0.5).sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(if (vm.isConnected || vm.isPreview) FChatColors.Green else FChatColors.Faint))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (vm.isPreview) "YOUR SPACE, YOUR PEOPLE" else if (vm.isConnected) "CONNECTED" else "SYNCING…", color = FChatColors.Faint, fontSize = 8.sp, letterSpacing = 1.1.sp)
+                    Text(if (vm.isPreview) "PREVIEW MODE" else if (vm.isConnected) "CONNECTED" else "CONNECTING…", color = FChatColors.Faint, fontSize = 8.sp, letterSpacing = 1.0.sp)
                 }
             }
-            IconButton(onClick = { vm.showNotice("Search is ready for the next feature pass.") }) {
-                Icon(Icons.Outlined.Search, "Search", tint = FChatColors.Text)
-            }
+            IconButton(onClick = {
+                searchOpen = !searchOpen
+                if (!searchOpen) { query = ""; vm.searchAll("") }
+            }) { Icon(if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search, "Search", tint = FChatColors.Text) }
             Box {
                 IconButton(onClick = { showNewMenu = true }) {
                     Icon(Icons.Outlined.AddCircleOutline, "New chat or community", tint = FChatColors.PurpleBright)
                 }
                 DropdownMenu(expanded = showNewMenu, onDismissRequest = { showNewMenu = false }, modifier = Modifier.background(Color(0xFF211D35))) {
-                    DropdownMenuItem(text = { Text("New direct chat", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.PersonAddAlt1, null, tint = FChatColors.PurpleBright) }, onClick = { showNewMenu = false; vm.openTab(FChatViewModel.MainTab.PEOPLE) })
+                    DropdownMenuItem(text = { Text("New message", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.PersonAddAlt1, null, tint = FChatColors.PurpleBright) }, onClick = { showNewMenu = false; vm.openPeople() })
                     DropdownMenuItem(text = { Text("New group", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Groups, null, tint = FChatColors.PurpleBright) }, onClick = { showNewMenu = false; createKind = "group"; showCreateDialog = true })
                     DropdownMenuItem(text = { Text("New channel", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Campaign, null, tint = FChatColors.PurpleBright) }, onClick = { showNewMenu = false; createKind = "channel"; showCreateDialog = true })
                 }
             }
         }
-        StoriesTray(vm)
-        Row(Modifier.padding(horizontal = 22.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Messages", color = FChatColors.Text, fontSize = 29.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("${vm.chats.size} chats", color = FChatColors.Faint, fontSize = 11.sp)
-        }
-        GlassSearchField(query, { query = it }) { vm.searchAll(query) }
-        if (vm.globalSearchChats.isNotEmpty() || vm.globalSearchMessages.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF211D35)).border(1.dp, FChatColors.Border, RoundedCornerShape(18.dp)).padding(11.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("SEARCH RESULTS", color = FChatColors.PurpleBright, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.searchAll("") }) { Text("Clear", color = FChatColors.Muted, fontSize = 9.sp) }
-                }
-                vm.globalSearchChats.take(3).forEach { result ->
-                    Row(Modifier.fillMaxWidth().clickable { vm.openChat(result) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Forum, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(result.name, color = FChatColors.Text, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                        Text("Chat", color = FChatColors.Faint, fontSize = 8.sp)
+
+        if (searchOpen) {
+            GlassSearchField(query, { query = it; vm.searchAll(it) }) { vm.searchAll(query) }
+            if (vm.globalSearchChats.isNotEmpty() || vm.globalSearchMessages.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF211D35)).border(1.dp, FChatColors.Border, RoundedCornerShape(18.dp)).padding(11.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("SEARCH RESULTS", color = FChatColors.PurpleBright, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { query = ""; vm.searchAll(""); searchOpen = false }) { Text("Close", color = FChatColors.Muted, fontSize = 10.sp) }
                     }
-                }
-                vm.globalSearchMessages.take(4).forEach { result ->
-                    Column(Modifier.fillMaxWidth().clickable { vm.openSearchResult(result) }.padding(vertical = 5.dp)) {
-                        Text("${result.chatName} · ${result.senderName}", color = FChatColors.Text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        Text(result.body.ifBlank { result.kind }, color = FChatColors.Muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    vm.globalSearchChats.take(4).forEach { result ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { vm.openChat(result) }.padding(vertical = 6.dp, horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Forum, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(result.name, color = FChatColors.Text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text("Chat", color = FChatColors.Faint, fontSize = 9.sp)
+                        }
+                    }
+                    vm.globalSearchMessages.take(6).forEach { result ->
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { vm.openSearchResult(result) }.padding(vertical = 6.dp, horizontal = 3.dp)) {
+                            Text("${result.chatName} · ${result.senderName}", color = FChatColors.Text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(result.body.ifBlank { result.kind }, color = FChatColors.Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
+        } else {
+            if (vm.isPreview || vm.user?.hasPassword == true) StoriesTray(vm)
         }
+
+        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Chats", color = FChatColors.Text, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${vm.chats.count { !it.archived }} chats", color = FChatColors.Faint, fontSize = 11.sp, modifier = Modifier.padding(end = 12.dp))
+        }
+
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 15.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             filters.forEach { filter ->
-                FilterChip(filter, selected = filter == activeFilter) { activeFilter = filter }
+                val label = if (filter == "Archived" && archivedCount > 0) "Archived $archivedCount" else filter
+                FilterChip(label, selected = filter == activeFilter) { activeFilter = filter }
             }
         }
-        Row(Modifier.padding(start = 22.dp, end = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("RECENT", color = FChatColors.Faint, fontSize = 9.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            Text("See all", color = FChatColors.PurpleBright, fontSize = 11.sp, modifier = Modifier.clickable { activeFilter = "All" })
-        }
+
         if (filtered.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(if (vm.chats.isEmpty()) "Your chats will appear here." else "No chats match this filter.", color = FChatColors.Muted, fontSize = 13.sp)
+                EmptyState(
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    title = when {
+                        vm.chats.isEmpty() -> "No chats yet"
+                        activeFilter == "Archived" -> "Archive is empty"
+                        else -> "No chats match this filter"
+                    },
+                    subtitle = if (vm.chats.isEmpty()) "Start a new chat from the + button." else "Try another filter or search."
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 15.dp, end = 15.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items(filtered, key = { it.id }) { chat ->
                     ChatListItem(
                         chat = chat,
                         onClick = { vm.openChat(chat) },
-                        onArchive = { vm.toggleChatArchive(chat) },
                         onPin = { vm.toggleChatPin(chat) },
-                        onMute = { vm.toggleChatMute(chat) }
+                        onMute = { vm.toggleChatMute(chat) },
+                        onArchive = { vm.toggleChatArchive(chat) },
+                        onUnread = { vm.markChatUnread(chat) },
+                        onDelete = { vm.deleteChat(chat) }
                     )
                 }
             }
         }
     }
+
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false; createName = "" },
             containerColor = Color(0xFF211D35),
-            title = { Text(if (createKind == "group") "Create a group" else "Create a channel", color = FChatColors.Text) },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text(if (createKind == "group") "Create a group" else "Create a channel", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     FChatTextField(createName, { createName = it.take(60) }, if (createKind == "group") "Group name" else "Channel name")
@@ -365,82 +475,143 @@ private fun ChatsScreen(vm: FChatViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = { vm.createGroupOrChannel(createName, createKind, createVisibility); showCreateDialog = false; createName = "" }) {
-                    Text("Create", color = FChatColors.PurpleBright)
+                    Text("Create", color = FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold)
                 }
             },
-            dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Cancel", color = FChatColors.Muted) } }
+            dismissButton = { TextButton(onClick = { showCreateDialog = false; createName = "" }) { Text("Cancel", color = FChatColors.Muted) } }
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatListItem(chat: Chat, onClick: () -> Unit, onArchive: () -> Unit, onPin: () -> Unit, onMute: () -> Unit) {
+private fun ChatListItem(
+    chat: Chat,
+    onClick: () -> Unit,
+    onPin: () -> Unit,
+    onMute: () -> Unit,
+    onArchive: () -> Unit,
+    onUnread: () -> Unit,
+    onDelete: () -> Unit
+) {
     var menuOpen by remember(chat.id) { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp)).clickable(onClick = onClick)
-            .background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.055f), Color.White.copy(alpha = 0.025f))))
-            .border(1.dp, Color.White.copy(alpha = 0.045f), RoundedCornerShape(21.dp))
-            .padding(horizontal = 13.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Avatar(chat.name, size = 53.dp, online = chat.peer?.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(chat.name, color = FChatColors.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (chat.pinned) { Spacer(Modifier.width(5.dp)); Icon(Icons.Outlined.PushPin, null, tint = FChatColors.Faint, modifier = Modifier.size(12.dp)) }
-                Spacer(Modifier.width(7.dp))
-                Text(formatTime(chat.lastMessageAt), color = FChatColors.Faint, fontSize = 9.sp)
-            }
-            Spacer(Modifier.height(5.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (chat.kind == "fchat") {
-                    Icon(Icons.Outlined.Verified, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(4.dp))
+    var confirmDelete by remember(chat.id) { mutableStateOf(false) }
+    val online = chat.peer?.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
+                .background(if (menuOpen) Color.White.copy(alpha = 0.07f) else Color.Transparent)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Avatar(chat.name, size = 54.dp, online = online, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (chat.kind == "channel") {
+                        Icon(Icons.Outlined.Campaign, null, tint = FChatColors.Lavender, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                    } else if (chat.kind == "group") {
+                        Icon(Icons.Outlined.Groups, null, tint = FChatColors.Lavender, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                    } else if (chat.kind == "fchat") {
+                        Icon(Icons.Outlined.Verified, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                    } else if (chat.kind == "saved") {
+                        Icon(Icons.Outlined.BookmarkBorder, null, tint = FChatColors.Lavender, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(chat.name, color = FChatColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (chat.pinned) { Spacer(Modifier.width(5.dp)); Icon(Icons.Outlined.PushPin, null, tint = FChatColors.Faint, modifier = Modifier.size(12.dp)) }
+                    Spacer(Modifier.weight(1f))
+                    Text(formatChatTime(chat.lastMessageAt ?: chat.updatedAt), color = if (chat.unreadCount > 0) FChatColors.PurpleBright else FChatColors.Faint, fontSize = 10.sp)
                 }
-                Text(
-                    chat.lastMessage?.ifBlank { kindLabel(chat.lastMessageKind) } ?: kindLabel(chat.lastMessageKind),
-                    color = FChatColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (chat.muted) { Icon(Icons.Outlined.NotificationsOff, null, tint = FChatColors.Faint, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(6.dp)) }
-                if (chat.unreadCount > 0) {
-                    Box(Modifier.defaultMinSize(minWidth = 19.dp).height(19.dp).clip(CircleShape).background(Brush.linearGradient(listOf(FChatColors.Purple, Color(0xFF7044D9)))), contentAlignment = Alignment.Center) {
-                        Text(if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (chat.kind == "fchat") {
+                        Icon(Icons.Outlined.Verified, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        chat.lastMessage?.ifBlank { kindLabel(chat.lastMessageKind) } ?: kindLabel(chat.lastMessageKind),
+                        color = if (chat.unreadCount > 0) FChatColors.Text.copy(alpha = 0.9f) else FChatColors.Muted,
+                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (chat.muted) { Icon(Icons.Outlined.NotificationsOff, null, tint = FChatColors.Faint, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(5.dp)) }
+                    if (chat.unreadCount > 0) {
+                        Box(Modifier.defaultMinSize(minWidth = 21.dp).height(21.dp).clip(CircleShape).background(Brush.linearGradient(listOf(FChatColors.Purple, Color(0xFF7044D9)))), contentAlignment = Alignment.Center) {
+                            Text(if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 5.dp))
+                        }
+                    }
+                }
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Outlined.MoreVert, "Chat options", tint = FChatColors.Faint, modifier = Modifier.size(18.dp))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, modifier = Modifier.background(Color(0xFF211D35))) {
+                    DropdownMenuItem(text = { Text(if (chat.pinned) "Unpin" else "Pin to top", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.PushPin, null, tint = FChatColors.PurpleBright) }, onClick = { menuOpen = false; onPin() })
+                    DropdownMenuItem(text = { Text(if (chat.muted) "Unmute" else "Mute", color = FChatColors.Text) }, leadingIcon = { Icon(if (chat.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, null, tint = FChatColors.PurpleBright) }, onClick = { menuOpen = false; onMute() })
+                    DropdownMenuItem(text = { Text(if (chat.archived) "Unarchive" else "Archive", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Archive, null, tint = FChatColors.PurpleBright) }, onClick = { menuOpen = false; onArchive() })
+                    if (chat.kind != "fchat" && chat.kind != "saved") {
+                        DropdownMenuItem(text = { Text("Mark as unread", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null, tint = FChatColors.PurpleBright) }, onClick = { menuOpen = false; onUnread() })
+                    }
+                    if (chat.kind != "fchat" && chat.kind != "saved") {
+                        DropdownMenuItem(text = { Text("Delete chat", color = Color(0xFFFF9DAE)) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = Color(0xFFFF9DAE)) }, onClick = { menuOpen = false; confirmDelete = true })
                     }
                 }
             }
         }
-        Box {
-            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(31.dp)) {
-                Icon(Icons.Outlined.MoreVert, "Chat options", tint = FChatColors.Faint, modifier = Modifier.size(17.dp))
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, modifier = Modifier.background(Color(0xFF211D35))) {
-                DropdownMenuItem(text = { Text(if (chat.pinned) "Unpin chat" else "Pin chat", color = FChatColors.Text) }, onClick = { menuOpen = false; onPin() })
-                DropdownMenuItem(text = { Text(if (chat.muted) "Unmute" else "Mute", color = FChatColors.Text) }, onClick = { menuOpen = false; onMute() })
-                DropdownMenuItem(text = { Text(if (chat.archived) "Unarchive" else "Archive", color = FChatColors.Text) }, onClick = { menuOpen = false; onArchive() })
-            }
-        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = Color(0xFF211D35),
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Delete chat?", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = { Text("This removes the chat for you. This action cannot be undone.", color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp) },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete", color = Color(0xFFFF9DAE), fontWeight = FontWeight.SemiBold) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = FChatColors.Muted) } }
+        )
     }
 }
 
+/* --------------------------------------------------------------- Conversation */
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConversationScreen(vm: FChatViewModel) {
-    val chat = vm.selectedChat ?: return
+    val chat = vm.selectedChat ?: run {
+        LaunchedEffect(Unit) { vm.backToChats() }
+        return
+    }
     val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val clipboard = LocalClipboardManager.current
     var draft by remember { mutableStateOf("") }
     var showAttachMenu by remember { mutableStateOf(false) }
+    var showChatMenu by remember { mutableStateOf(false) }
     var selectedMessage by remember { mutableStateOf<Message?>(null) }
+    var forwardingMessage by remember { mutableStateOf<Message?>(null) }
+    var editingMessage by remember { mutableStateOf<Message?>(null) }
+    var confirmDeleteChat by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     var pollQuestion by remember { mutableStateOf("") }
     var pollOptions by remember { mutableStateOf("Option one\nOption two") }
     var pollAnonymous by remember { mutableStateOf(true) }
     var pollMultipleChoice by remember { mutableStateOf(false) }
+
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.uploadPickedFile(uri, "photo")
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.uploadPickedFile(uri, "document")
+    }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) vm.uploadPickedFile(uri, "audio")
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.uploadPickedFile(uri, "video")
@@ -452,156 +623,221 @@ private fun ConversationScreen(vm: FChatViewModel) {
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.startVoiceRecording() else vm.showNotice("Microphone permission is required to record voice messages.")
     }
+
+    val lastMessageId = vm.messages.lastOrNull()?.id
+    LaunchedEffect(lastMessageId) {
+        if (vm.messages.isNotEmpty()) runCatching { listState.animateScrollToItem(vm.messages.lastIndex) }
+    }
+
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 13.dp, top = 7.dp, bottom = 12.dp),
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = { vm.backToChats() }) { Icon(Icons.Outlined.ArrowBack, "Back", tint = FChatColors.Text) }
-            Avatar(chat.name, 43.dp, online = vm.isPeerOnline, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
+            Avatar(chat.name, 42.dp, online = vm.isPeerOnline, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(chat.name, fontSize = 15.sp, color = FChatColors.Text, fontWeight = FontWeight.SemiBold)
+                Text(chat.name, fontSize = 15.sp, color = FChatColors.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     when {
                         vm.typingLabel != null -> "${vm.typingLabel} is typing…"
                         chat.kind == "fchat" -> "Official FChaT messages"
                         chat.kind == "group" -> "Group · ${chat.role ?: "Member"}"
                         chat.kind == "channel" -> "Channel · ${if (chat.isOwner) "You own this" else "Following"}"
-                        chat.peer?.lastSeenAt != null && System.currentTimeMillis() - chat.peer.lastSeenAt < 120_000 -> "online"
+                        chat.kind == "saved" -> "Saved Messages"
+                        chat.peer != null -> formatLastSeen(chat.peer?.lastSeenAt)
                         else -> "FChaT conversation"
                     },
-                    color = if (chat.peer?.lastSeenAt != null && System.currentTimeMillis() - (chat.peer.lastSeenAt ?: 0L) < 120_000) FChatColors.Green else FChatColors.Muted,
+                    color = if (vm.isPeerOnline) FChatColors.Green else FChatColors.Muted,
                     fontSize = 10.sp
                 )
             }
-            IconButton(onClick = { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Voice & Video Calls" }) }) { Icon(Icons.Outlined.Call, "Voice call options", tint = FChatColors.PurpleBright) }
-            IconButton(onClick = { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Chats, Groups & Channels" }) }) { Icon(Icons.Outlined.MoreVert, "Chat options", tint = FChatColors.PurpleBright) }
+            if (chat.kind != "fchat" && chat.kind != "saved") {
+                IconButton(onClick = { vm.startCall(chat.id, "voice") }) {
+                    Icon(Icons.Outlined.Call, "Voice call", tint = FChatColors.PurpleBright)
+                }
+            }
+            Box {
+                IconButton(onClick = { showChatMenu = true }) { Icon(Icons.Outlined.MoreVert, "Chat options", tint = FChatColors.PurpleBright) }
+                DropdownMenu(expanded = showChatMenu, onDismissRequest = { showChatMenu = false }, modifier = Modifier.background(Color(0xFF211D35))) {
+                    DropdownMenuItem(text = { Text(if (chat.muted) "Unmute" else "Mute", color = FChatColors.Text) }, leadingIcon = { Icon(if (chat.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; vm.toggleChatMute(chat) })
+                    if (chat.kind != "fchat" && chat.kind != "saved") {
+                        DropdownMenuItem(text = { Text(if (chat.archived) "Unarchive" else "Archive", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Archive, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; vm.toggleChatArchive(chat) })
+                        DropdownMenuItem(text = { Text("Delete chat", color = Color(0xFFFF9DAE)) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = Color(0xFFFF9DAE)) }, onClick = { showChatMenu = false; confirmDeleteChat = true })
+                    }
+                    DropdownMenuItem(text = { Text("Refresh", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; vm.openChat(chat) })
+                }
+            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.055f)))
-        Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), horizontalArrangement = Arrangement.Center) {
-            Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.055f)).padding(horizontal = 13.dp, vertical = 6.dp)) {
-                Text("TODAY", color = FChatColors.Faint, fontSize = 9.sp, letterSpacing = 1.1.sp)
-            }
-        }
-        if (vm.isLoading && vm.messages.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = FChatColors.PurpleBright, strokeWidth = 2.dp) }
-        } else {
-            if (vm.hasMoreMessages || vm.isLoadingOlderMessages) {
-                TextButton(
-                    onClick = { vm.loadOlderMessages() },
-                    enabled = vm.hasMoreMessages && !vm.isLoadingOlderMessages,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    if (vm.isLoadingOlderMessages) CircularProgressIndicator(Modifier.size(13.dp), color = FChatColors.PurpleBright, strokeWidth = 2.dp)
-                    else Icon(Icons.Outlined.History, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (vm.isLoadingOlderMessages) "Loading earlier messages…" else "Load earlier messages", color = FChatColors.PurpleBright, fontSize = 10.sp)
-                }
-            }
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp)
+
+        if (vm.pinnedMessages.isNotEmpty()) {
+            val pinned = vm.pinnedMessages.last()
+            Row(
+                Modifier.fillMaxWidth().clickable { selectedMessage = pinned }.padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(vm.messages, key = { it.id }) { message ->
-                    MessageBubble(
-                        message,
-                        isMine = message.senderId == vm.user?.id || message.senderId == "preview-user",
-                        readByPeer = chat.kind == "direct" && (chat.peer?.lastReadAt ?: 0L) >= message.createdAt,
-                        onRetry = { vm.retryMessage(message) },
-                        onOpen = { selectedMessage = message },
-                        onPlay = { vm.playVoiceMessage(message) },
-                        onVote = { optionIds -> vm.votePoll(message, optionIds) },
-                        isPlaying = vm.playingMediaMessageId == message.id
-                    )
+                Box(Modifier.width(3.dp).height(30.dp).clip(RoundedCornerShape(2.dp)).background(FChatColors.PurpleBright))
+                Spacer(Modifier.width(9.dp))
+                Icon(Icons.Outlined.PushPin, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(7.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Pinned message${if (vm.pinnedMessages.size > 1) " · ${vm.pinnedMessages.size}" else ""}", color = FChatColors.PurpleBright, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                    Text(pinned.body.ifBlank { kindLabel(pinned.kind) }, color = FChatColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (vm.isLoading && vm.messages.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = FChatColors.PurpleBright, strokeWidth = 2.dp) }
+            } else if (vm.messages.isEmpty()) {
+                EmptyState(icon = Icons.Outlined.ChatBubbleOutline, title = "No messages yet", subtitle = if (chat.kind == "fchat") "Account notices appear here." else "Say hello and start the conversation.")
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (vm.hasMoreMessages || vm.isLoadingOlderMessages) {
+                        item(key = "load_older") {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
+                                if (vm.isLoadingOlderMessages) CircularProgressIndicator(Modifier.size(16.dp), color = FChatColors.PurpleBright, strokeWidth = 2.dp)
+                                else TextButton(onClick = { vm.loadOlderMessages() }) {
+                                    Icon(Icons.Outlined.History, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Load earlier messages", color = FChatColors.PurpleBright, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    itemsIndexed(vm.messages, key = { _, m -> m.id }) { index, message ->
+                        val previous = vm.messages.getOrNull(index - 1)
+                        if (previous == null || dayKey(previous.createdAt) != dayKey(message.createdAt)) {
+                            Row(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 5.dp), horizontalArrangement = Arrangement.Center) {
+                                Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.06f)).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                    Text(formatDateHeader(message.createdAt), color = FChatColors.Muted, fontSize = 9.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                        val isMine = message.senderId == vm.user?.id || message.senderId == "preview-user"
+                        val pending = message.id.startsWith("local-")
+                        MessageBubble(
+                            message = message,
+                            isMine = isMine,
+                            showSender = !isMine && chat.kind in setOf("group", "channel") && !message.senderName.isNullOrBlank(),
+                            readByPeer = chat.kind == "direct" && (chat.peer?.lastReadAt ?: 0L) >= message.createdAt,
+                            pending = pending,
+                            onOpen = { if (pending) vm.retryMessage(message) else selectedMessage = message },
+                            onReply = { if (!pending) vm.setReplyTarget(message) else vm.retryMessage(message) },
+                            onPlay = { vm.playVoiceMessage(message) },
+                            onVote = { optionIds -> vm.votePoll(message, optionIds) },
+                            isPlaying = vm.playingMediaMessageId == message.id
+                        )
+                    }
+                }
+            }
+        }
+
         if (chat.kind == "fchat") {
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp), radius = 20.dp) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), radius = 18.dp) {
+                Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.VerifiedUser, null, tint = FChatColors.PurpleBright)
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text("Official FChaT chat", color = FChatColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Text("This is a read-only space for account notices and sign-in codes.", color = FChatColors.Muted, fontSize = 10.sp)
+                        Text("Read-only. Account notices and sign-in codes appear here.", color = FChatColors.Muted, fontSize = 10.sp, lineHeight = 14.sp)
                     }
                 }
             }
         } else {
             vm.replyingTo?.let { reply ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 4.dp).clip(RoundedCornerShape(13.dp)).background(Color(0xFF26203C)).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF26203C)).padding(start = 11.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.width(3.dp).height(30.dp).clip(RoundedCornerShape(2.dp)).background(FChatColors.PurpleBright))
+                    Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Replying to ${reply.senderName ?: "message"}", color = FChatColors.PurpleBright, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                        Text(reply.body.ifBlank { reply.kind }, color = FChatColors.Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Reply to ${reply.senderName ?: "message"}", color = FChatColors.PurpleBright, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Text(reply.body.ifBlank { kindLabel(reply.kind) }, color = FChatColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { vm.setReplyTarget(null) }) { Icon(Icons.Outlined.Close, "Cancel reply", tint = FChatColors.Muted) }
+                    IconButton(onClick = { vm.setReplyTarget(null) }, modifier = Modifier.size(30.dp)) { Icon(Icons.Outlined.Close, "Cancel reply", tint = FChatColors.Muted, modifier = Modifier.size(17.dp)) }
                 }
             }
             if (vm.isRecordingVoice) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFFF718D)))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF718D)))
                     Spacer(Modifier.width(8.dp))
-                    Text("Recording voice message · tap microphone to send", color = Color(0xFFFFA0B2), fontSize = 10.sp)
+                    Text("Recording voice message · tap the microphone to send", color = Color(0xFFFFA0B2), fontSize = 11.sp)
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 9.dp)
-                    .clip(RoundedCornerShape(25.dp))
+                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 7.dp)
+                    .clip(RoundedCornerShape(26.dp))
                     .background(Brush.horizontalGradient(listOf(Color(0xFF211B39), Color(0xFF171426))))
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(25.dp))
-                    .padding(start = 7.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(26.dp))
+                    .padding(start = 4.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.Bottom
             ) {
                 Box {
                     IconButton(onClick = { showAttachMenu = true }) { Icon(Icons.Outlined.Add, "Attach", tint = FChatColors.PurpleBright) }
                     DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }, modifier = Modifier.background(Color(0xFF211D35))) {
                         DropdownMenuItem(text = { Text("Photo", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Image, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; photoPicker.launch("image/*") })
                         DropdownMenuItem(text = { Text("Video", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Videocam, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; videoPicker.launch("video/*") })
-                        DropdownMenuItem(text = { Text("Record video note", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.RadioButtonChecked, null, tint = FChatColors.PurpleBright) }, onClick = {
+                        DropdownMenuItem(text = { Text("Video message", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.RadioButtonChecked, null, tint = FChatColors.PurpleBright) }, onClick = {
                             showAttachMenu = false
                             val capture = Intent(MediaStore.ACTION_VIDEO_CAPTURE).putExtra(MediaStore.EXTRA_DURATION_LIMIT, 60)
                             runCatching { videoNoteCapture.launch(capture) }.onFailure { vm.showNotice("A camera app is not available on this device.") }
                         })
-                        DropdownMenuItem(text = { Text("File, audio or document", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; filePicker.launch("*/*") })
-                        DropdownMenuItem(text = { Text("Create poll", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Poll, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; showPollDialog = true })
+                        DropdownMenuItem(text = { Text("Audio", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Audiotrack, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; audioPicker.launch("audio/*") })
+                        DropdownMenuItem(text = { Text("File", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; filePicker.launch("*/*") })
+                        DropdownMenuItem(text = { Text("Poll", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Poll, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; showPollDialog = true })
                     }
                 }
                 BasicTextField(
                     value = draft,
                     onValueChange = { draft = it.take(2000); vm.sendTypingIndicator() },
-                    modifier = Modifier.weight(1f).padding(vertical = 9.dp),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FChatColors.Text, fontSize = 13.sp),
+                    modifier = Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 10.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = FChatColors.Text, fontSize = 14.sp, lineHeight = 19.sp),
                     cursorBrush = SolidColor(FChatColors.PurpleBright),
-                    decorationBox = { inner -> Box { if (draft.isEmpty()) Text("Write a message…", color = FChatColors.Faint, fontSize = 13.sp); inner() } }
+                    maxLines = 5,
+                    decorationBox = { inner -> Box { if (draft.isEmpty()) Text("Message", color = FChatColors.Faint, fontSize = 14.sp); inner() } }
                 )
-                IconButton(onClick = {
-                    if (vm.isRecordingVoice) vm.stopVoiceRecordingAndSend()
-                    else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startVoiceRecording()
-                    else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
-                }) {
-                    Icon(if (vm.isRecordingVoice) Icons.Outlined.StopCircle else Icons.Outlined.Mic, if (vm.isRecordingVoice) "Stop recording and send" else "Record voice message", tint = if (vm.isRecordingVoice) Color(0xFFFF829B) else FChatColors.PurpleBright)
+                if (draft.isBlank()) {
+                    IconButton(onClick = {
+                        if (vm.isRecordingVoice) vm.stopVoiceRecordingAndSend()
+                        else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startVoiceRecording()
+                        else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }) {
+                        Icon(if (vm.isRecordingVoice) Icons.Outlined.StopCircle else Icons.Outlined.Mic, if (vm.isRecordingVoice) "Stop and send" else "Record voice message", tint = if (vm.isRecordingVoice) Color(0xFFFF829B) else FChatColors.PurpleBright)
+                    }
+                } else {
+                    Box(
+                        Modifier.padding(bottom = 2.dp).size(42.dp).clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(FChatColors.PurpleBright, FChatColors.Purple)))
+                            .clickable { vm.sendMessage(draft); draft = "" },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Outlined.Send, "Send message", tint = Color.White, modifier = Modifier.size(19.dp)) }
                 }
-                Box(
-                    Modifier.size(42.dp).clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(FChatColors.PurpleBright, FChatColors.Purple)))
-                        .clickable { vm.sendMessage(draft); draft = "" },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.Outlined.Send, "Send message", tint = Color.White, modifier = Modifier.size(19.dp)) }
             }
         }
     }
+
     if (showPollDialog) {
+        var optionsText by remember { mutableStateOf(pollOptions) }
         AlertDialog(
             onDismissRequest = { showPollDialog = false },
             containerColor = Color(0xFF211D35),
-            title = { Text("Create a poll", color = FChatColors.Text) },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Create a poll", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     OutlinedTextField(value = pollQuestion, onValueChange = { pollQuestion = it.take(300) }, label = { Text("Question") }, modifier = Modifier.fillMaxWidth(), colors = OutlinedTextFieldDefaults.colors(focusedTextColor = FChatColors.Text, unfocusedTextColor = FChatColors.Text, focusedBorderColor = FChatColors.PurpleBright))
                     Spacer(Modifier.height(9.dp))
-                    OutlinedTextField(value = pollOptions, onValueChange = { pollOptions = it.take(1000) }, label = { Text("Options · one per line") }, modifier = Modifier.fillMaxWidth(), minLines = 3, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = FChatColors.Text, unfocusedTextColor = FChatColors.Text, focusedBorderColor = FChatColors.PurpleBright))
+                    OutlinedTextField(value = optionsText, onValueChange = { optionsText = it.take(1000); pollOptions = it }, label = { Text("Options · one per line") }, modifier = Modifier.fillMaxWidth(), minLines = 3, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = FChatColors.Text, unfocusedTextColor = FChatColors.Text, focusedBorderColor = FChatColors.PurpleBright))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = pollAnonymous, onCheckedChange = { pollAnonymous = it }, colors = CheckboxDefaults.colors(checkedColor = FChatColors.PurpleBright))
                         Text("Anonymous voting", color = FChatColors.Muted, fontSize = 11.sp)
@@ -613,612 +849,341 @@ private fun ConversationScreen(vm: FChatViewModel) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { vm.createPoll(pollQuestion, pollOptions, pollAnonymous, pollMultipleChoice); showPollDialog = false; pollQuestion = ""; pollOptions = "Option one\nOption two" }) {
-                    Text("Publish poll", color = FChatColors.PurpleBright)
+                TextButton(onClick = { vm.createPoll(pollQuestion, optionsText, pollAnonymous, pollMultipleChoice); showPollDialog = false; pollQuestion = ""; optionsText = "Option one\nOption two" }) {
+                    Text("Publish poll", color = FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = { TextButton(onClick = { showPollDialog = false }) { Text("Cancel", color = FChatColors.Muted) } }
         )
     }
+
+    if (confirmDeleteChat) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteChat = false },
+            containerColor = Color(0xFF211D35),
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Delete chat?", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = { Text("This removes the chat for you. This action cannot be undone.", color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp) },
+            confirmButton = { TextButton(onClick = { confirmDeleteChat = false; vm.deleteChat(chat) }) { Text("Delete", color = Color(0xFFFF9DAE), fontWeight = FontWeight.SemiBold) } },
+            dismissButton = { TextButton(onClick = { confirmDeleteChat = false }) { Text("Cancel", color = FChatColors.Muted) } }
+        )
+    }
+
     selectedMessage?.let { msg ->
-        MessageActionsDialog(
+        val isMine = msg.senderId == vm.user?.id || msg.senderId == "preview-user"
+        val canManage = isMine || chat.kind == "group" || chat.kind == "channel"
+        MessageActionSheet(
             message = msg,
-            isMine = msg.senderId == vm.user?.id || msg.senderId == "preview-user",
+            isMine = isMine,
+            canManage = canManage,
             onDismiss = { selectedMessage = null },
             onReact = { emoji -> vm.reactToMessage(msg, emoji); selectedMessage = null },
-            onPin = { pin -> vm.pinMessage(msg, pin); selectedMessage = null },
-            onDelete = { vm.deleteMessage(msg); selectedMessage = null },
-            onEdit = { text -> vm.editMessage(msg, text); selectedMessage = null },
-            onForward = { ids -> vm.forwardMessage(msg, ids); selectedMessage = null },
             onReply = { vm.setReplyTarget(msg); selectedMessage = null },
+            onCopy = {
+                clipboard.setText(AnnotatedString(msg.body))
+                vm.showNotice("Message copied.")
+                selectedMessage = null
+            },
+            onForward = { forwardingMessage = msg; selectedMessage = null },
+            onPin = { pin -> vm.pinMessage(msg, pin); selectedMessage = null },
+            onEdit = { editingMessage = msg; selectedMessage = null },
+            onDelete = { vm.deleteMessage(msg); selectedMessage = null },
             onClosePoll = { vm.closePoll(msg); selectedMessage = null }
+        )
+    }
+
+    forwardingMessage?.let { msg ->
+        ForwardChatDialog(vm, msg, onDismiss = { forwardingMessage = null })
+    }
+
+    editingMessage?.let { msg ->
+        var editText by remember(msg.id) { mutableStateOf(msg.body) }
+        AlertDialog(
+            onDismissRequest = { editingMessage = null },
+            containerColor = Color(0xFF211D35),
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Edit message", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(value = editText, onValueChange = { editText = it.take(2000) }, modifier = Modifier.fillMaxWidth(), minLines = 2, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = FChatColors.Text, unfocusedTextColor = FChatColors.Text, focusedBorderColor = FChatColors.PurpleBright))
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.editMessage(msg, editText); editingMessage = null }, enabled = editText.isNotBlank()) {
+                    Text("Save", color = FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { editingMessage = null }) { Text("Cancel", color = FChatColors.Muted) } }
         )
     }
 }
 
+private fun dayKey(timestamp: Long): String {
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = timestamp }
+    return "${cal.get(java.util.Calendar.YEAR)}-${cal.get(java.util.Calendar.DAY_OF_YEAR)}"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MessageActionsDialog(
+private fun MessageActionSheet(
     message: Message,
     isMine: Boolean,
+    canManage: Boolean,
     onDismiss: () -> Unit,
     onReact: (String) -> Unit,
-    onPin: (Boolean) -> Unit,
-    onDelete: () -> Unit,
-    onEdit: (String) -> Unit,
-    onForward: (List<String>) -> Unit,
     onReply: () -> Unit,
+    onCopy: () -> Unit,
+    onForward: () -> Unit,
+    onPin: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
     onClosePoll: () -> Unit
 ) {
-    var editing by remember { mutableStateOf(false) }
-    var editText by remember { mutableStateOf(message.body) }
-    var forwarding by remember { mutableStateOf(false) }
-    var targetIds by remember { mutableStateOf("") }
+    val pending = message.id.startsWith("local-")
+    val alive = message.deletedAt == null && !pending
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1A172B),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.22f)) }
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 18.dp)) {
+            if (alive) {
+                Text("REACT", color = FChatColors.Faint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("👍", "❤️", "😂", "😮", "😢", "🔥", "🎉", "👎").forEach { emoji ->
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)).clickable { onReact(emoji) }, contentAlignment = Alignment.Center) {
+                            Text(emoji, fontSize = 21.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                Spacer(Modifier.height(6.dp))
+            }
+            SheetAction(Icons.Outlined.Reply, "Reply") { onReply() }
+            if (alive && message.body.isNotBlank()) SheetAction(Icons.Outlined.ContentCopy, "Copy text") { onCopy() }
+            if (alive) SheetAction(Icons.Outlined.Forward, "Forward") { onForward() }
+            if (alive) SheetAction(Icons.Outlined.PushPin, if (message.pinnedAt == null) "Pin message" else "Unpin message") { onPin(message.pinnedAt == null) }
+            if (alive && isMine && message.kind == "text") SheetAction(Icons.Outlined.Edit, "Edit message") { onEdit() }
+            if (alive && message.poll != null && !message.poll.closed) SheetAction(Icons.Outlined.DoneAll, "Close poll") { onClosePoll() }
+            if (alive && canManage) SheetAction(Icons.Outlined.DeleteOutline, "Delete message", danger = true) { onDelete() }
+        }
+    }
+}
+
+@Composable
+private fun SheetAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
+    val color = if (danger) Color(0xFFFF9DAE) else FChatColors.Text
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(13.dp))
+        Text(label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ForwardChatDialog(vm: FChatViewModel, message: Message, onDismiss: () -> Unit) {
+    var selection by remember(message.id) { mutableStateOf(setOf<String>()) }
+    val targets = vm.chats.filter { it.kind != "fchat" }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF211D35),
-        title = { Text(if (editing) "Edit message" else if (forwarding) "Forward message" else "Message actions", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Forward to…", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
         text = {
-            Column {
-                if (editing) {
-                    OutlinedTextField(value = editText, onValueChange = { editText = it.take(2000) }, modifier = Modifier.fillMaxWidth(), minLines = 2, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = FChatColors.Text, unfocusedTextColor = FChatColors.Text))
-                } else if (forwarding) {
-                    Text("Enter one or more destination chat IDs, separated by commas.", color = FChatColors.Muted, fontSize = 11.sp)
-                    Spacer(Modifier.height(9.dp))
-                    OutlinedTextField(value = targetIds, onValueChange = { targetIds = it }, modifier = Modifier.fillMaxWidth(), minLines = 2, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = FChatColors.Text, unfocusedTextColor = FChatColors.Text))
-                } else {
-                    Text("React", color = FChatColors.Muted, fontSize = 10.sp)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        listOf("👍", "❤️", "😂", "😮", "😢", "🔥", "👎", "🎉").forEach { emoji ->
-                            Text(emoji, modifier = Modifier.clip(CircleShape).clickable { onReact(emoji) }.padding(4.dp), fontSize = 19.sp)
-                        }
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                if (targets.isEmpty()) Text("No chats available.", color = FChatColors.Muted, fontSize = 12.sp)
+                targets.forEach { chat ->
+                    val picked = chat.id in selection
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (picked) Color(0x337F5AD8) else Color.Transparent)
+                            .clickable { selection = if (picked) selection - chat.id else selection + chat.id }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(chat.name, 36.dp, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
+                        Spacer(Modifier.width(10.dp))
+                        Text(chat.name, color = FChatColors.Text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(if (picked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, tint = if (picked) FChatColors.PurpleBright else FChatColors.Faint, modifier = Modifier.size(19.dp))
                     }
-                    Spacer(Modifier.height(9.dp))
-                    TextButton(onClick = onReply) { Text("Reply", color = FChatColors.PurpleBright) }
-                    if (isMine) TextButton(onClick = { editing = true }) { Text("Edit message", color = FChatColors.PurpleBright) }
-                    if (message.poll != null && !message.poll.closed) TextButton(onClick = onClosePoll) { Text("Close poll", color = Color(0xFFFFC36D)) }
-                    TextButton(onClick = { onPin(message.pinnedAt == null) }) { Text(if (message.pinnedAt == null) "Pin message" else "Unpin message", color = FChatColors.PurpleBright) }
-                    TextButton(onClick = { forwarding = true }) { Text("Forward…", color = FChatColors.PurpleBright) }
-                    TextButton(onClick = onDelete) { Text("Delete message", color = Color(0xFFFF92A6)) }
                 }
             }
         },
         confirmButton = {
-            if (editing) TextButton(onClick = { onEdit(editText) }) { Text("Save", color = FChatColors.PurpleBright) }
-            else if (forwarding) TextButton(onClick = { onForward(targetIds.split(',').map { it.trim() }.filter { it.isNotBlank() }) }) { Text("Forward", color = FChatColors.PurpleBright) }
+            TextButton(onClick = { vm.forwardMessage(message, selection.toList()); onDismiss() }, enabled = selection.isNotEmpty()) {
+                Text("Forward", color = if (selection.isEmpty()) FChatColors.Faint else FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold)
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close", color = FChatColors.Muted) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = FChatColors.Muted) } }
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: Message, isMine: Boolean, readByPeer: Boolean, onRetry: () -> Unit, onOpen: () -> Unit, onPlay: () -> Unit, onVote: (List<String>) -> Unit, isPlaying: Boolean) {
-    val context = LocalContext.current
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (isMine) Alignment.End else Alignment.Start) {
-        if (!isMine && message.senderName != null) {
-            Text(message.senderName, color = FChatColors.Lavender, fontSize = 10.sp, modifier = Modifier.padding(start = 9.dp, bottom = 4.dp))
+private fun MessageBubble(
+    message: Message,
+    isMine: Boolean,
+    showSender: Boolean,
+    readByPeer: Boolean,
+    pending: Boolean,
+    onOpen: () -> Unit,
+    onReply: () -> Unit,
+    onPlay: () -> Unit,
+    onVote: (List<String>) -> Unit,
+    isPlaying: Boolean
+) {
+    val density = LocalDensity.current
+    val replyThreshold = with(density) { 64.dp.toPx() }
+    var dragX by remember(message.id) { mutableFloatStateOf(0f) }
+    Box(Modifier.fillMaxWidth()) {
+        if (dragX > 10f) {
+            Row(
+                Modifier.align(Alignment.CenterStart).padding(start = 12.dp).alpha((dragX / replyThreshold).coerceIn(0f, 1f)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(FChatColors.Purple.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Reply, "Reply", tint = FChatColors.Lavender, modifier = Modifier.size(17.dp))
+                }
+            }
         }
         Column(
-            Modifier.widthIn(max = 310.dp)
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = if (isMine) 20.dp else 6.dp, bottomEnd = if (isMine) 6.dp else 20.dp))
-                .background(if (isMine) Brush.linearGradient(listOf(Color(0xFF7650D5), Color(0xFF4F399F))) else Brush.linearGradient(listOf(Color(0xFF28243B), Color(0xFF1D1A2D))))
-                .border(1.dp, Color.White.copy(alpha = if (isMine) 0.12f else 0.065f), RoundedCornerShape(20.dp))
-                .clickable { if (message.id.startsWith("local-")) onRetry() else onOpen() }
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+            Modifier.align(if (isMine) Alignment.CenterEnd else Alignment.CenterStart)
+                .widthIn(max = 315.dp)
+                .offset { IntOffset(dragX.roundToInt(), 0) }
+                .pointerInput(message.id) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            dragX = (dragX + amount).coerceIn(0f, replyThreshold * 1.25f)
+                        },
+                        onDragEnd = {
+                            if (dragX >= replyThreshold) onReply()
+                            dragX = 0f
+                        },
+                        onDragCancel = { dragX = 0f }
+                    )
+                }
         ) {
-            if (message.deletedAt != null) {
-                Text("This message was deleted.", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
-            } else {
-                message.replyTo?.let { reply ->
-                    Column(Modifier.fillMaxWidth().padding(bottom = 7.dp).clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = 0.10f)).padding(8.dp)) {
-                        Text(reply.senderName ?: "Reply", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                        Text(reply.body?.ifBlank { reply.kind ?: "Message" } ?: "Message", color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (showSender) {
+                Text(message.senderName.orEmpty(), color = FChatColors.Lavender, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp, bottom = 3.dp))
+            }
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = if (isMine) 20.dp else 6.dp, bottomEnd = if (isMine) 6.dp else 20.dp))
+                    .background(
+                        if (isMine) Brush.linearGradient(listOf(Color(0xFF7650D5), Color(0xFF4F399F)))
+                        else Brush.linearGradient(listOf(Color(0xFF2A253E), Color(0xFF1D1A2D)))
+                    )
+                    .border(1.dp, Color.White.copy(alpha = if (isMine) 0.12f else 0.065f), RoundedCornerShape(20.dp))
+                    .combinedClickable(
+                        onClick = { onOpen() },
+                        onLongClick = { onOpen() }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                if (message.deletedAt != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.DeleteOutline, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("This message was deleted.", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                    }
+                } else {
+                    message.replyTo?.let { reply ->
+                        Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.10f)).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.width(2.dp).height(10.dp).clip(RoundedCornerShape(1.dp)).background(FChatColors.Lavender))
+                                Spacer(Modifier.width(5.dp))
+                                Text(reply.senderName ?: "Reply", color = FChatColors.Lavender, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(reply.body?.ifBlank { kindLabel(reply.kind) } ?: "Message", color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                        }
+                    }
+                    when {
+                        message.poll != null -> PollMessageContent(message, onVote)
+                        message.kind == "photo" -> {
+                            if (message.media?.url != null && !message.media.expired) {
+                                FChatImage(url = message.media.url, contentDescription = "Shared photo", modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp).clip(RoundedCornerShape(13.dp)))
+                            } else Text(if (message.media?.expired == true) "File expired" else "📷 Photo", color = Color.White, fontSize = 12.sp)
+                            if (message.body.isNotBlank()) Text(message.body, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                        }
+                        message.kind == "voice" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onPlay) {
+                                Icon(if (isPlaying) Icons.Outlined.StopCircle else Icons.Outlined.PlayCircle, if (isPlaying) "Stop voice message" else "Play voice message", tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Column {
+                                Text("Voice message", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("${((message.media?.durationMs ?: 0L) / 1000L)} sec", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp)
+                            }
+                        }
+                        message.kind == "video" || message.kind == "video_note" -> {
+                            if (message.media?.url != null && message.media.expired == false) {
+                                FChatVideo(message.media.url, modifier = Modifier.width(248.dp).height(190.dp).clip(RoundedCornerShape(13.dp)))
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.PlayCircle, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (message.media?.expired == true) "File expired" else if (message.kind == "video_note") "Video message" else "Video", color = Color.White, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        message.kind == "audio" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onPlay) {
+                                Icon(if (isPlaying) Icons.Outlined.StopCircle else Icons.Outlined.PlayCircle, if (isPlaying) "Stop audio" else "Play audio", tint = Color.White, modifier = Modifier.size(29.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Column {
+                                Text(message.media?.fileName ?: "Audio file", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Text("${((message.media?.durationMs ?: 0L) / 1000L)} sec", color = Color.White.copy(alpha = 0.62f), fontSize = 9.sp)
+                            }
+                        }
+                        message.kind == "document" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.AttachFile, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(message.media?.fileName ?: "Document", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (message.media != null) Text(formatBytes(message.media?.sizeBytes ?: 0L), color = Color.White.copy(alpha = 0.6f), fontSize = 9.sp)
+                            }
+                        }
+                        else -> Text(
+                            message.body.ifBlank { if (message.e2ee != null) "🔒 Encrypted message" else "" },
+                            color = Color.White, fontSize = 14.sp, lineHeight = 20.sp
+                        )
                     }
                 }
-                when (message.kind) {
-                    "photo" -> {
-                        if (message.media?.url != null && !message.media.expired) {
-                            FChatImage(url = message.media.url, contentDescription = "Shared photo", modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(13.dp)))
-                        } else Text(if (message.media?.expired == true) "File expired" else "📷 Photo", color = Color.White, fontSize = 12.sp)
-                        if (message.body.isNotBlank()) Text(message.body, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                    }
-                    "voice" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onPlay) {
-                            Icon(if (isPlaying) Icons.Outlined.StopCircle else Icons.Outlined.PlayCircle, if (isPlaying) "Stop voice message" else "Play voice message", tint = Color.White, modifier = Modifier.size(30.dp))
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text("Voice message", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${((message.media?.durationMs ?: 0L) / 1000L)} sec", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp)
-                        }
-                    }
-                    "video", "video_note" -> {
-                        if (message.media?.url != null && message.media.expired.not()) {
-                            FChatVideo(message.media.url, modifier = Modifier.width(250.dp).height(190.dp).clip(RoundedCornerShape(13.dp)))
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.PlayCircle, null, tint = Color.White, modifier = Modifier.size(30.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (message.media?.expired == true) "File expired" else if (message.kind == "video_note") "Video note" else "Video", color = Color.White, fontSize = 12.sp)
+                if (message.reactions.isNotEmpty()) {
+                    Spacer(Modifier.height(5.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        message.reactions.forEach { reaction ->
+                            Row(
+                                Modifier.clip(CircleShape)
+                                    .background(if (reaction.mine) FChatColors.Purple.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.11f))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(reaction.emoji, fontSize = 11.sp)
+                                if (reaction.count > 1) { Spacer(Modifier.width(3.dp)); Text(reaction.count.toString(), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
-                    "audio" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onPlay) {
-                            Icon(if (isPlaying) Icons.Outlined.StopCircle else Icons.Outlined.PlayCircle, if (isPlaying) "Stop audio" else "Play audio", tint = Color.White, modifier = Modifier.size(29.dp))
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text(message.media?.fileName ?: "Audio file", color = Color.White, fontSize = 11.sp)
-                            Text("${((message.media?.durationMs ?: 0L) / 1000L)} sec", color = Color.White.copy(alpha = 0.62f), fontSize = 9.sp)
-                        }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                    if (message.pinnedAt != null) { Icon(Icons.Outlined.PushPin, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(10.dp)); Spacer(Modifier.width(3.dp)) }
+                    Text(formatTime(message.createdAt), color = Color.White.copy(alpha = 0.60f), fontSize = 9.sp)
+                    if (isMine && !pending) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Outlined.DoneAll, null, tint = if (readByPeer) Color(0xFFB7DDFF) else Color.White.copy(alpha = 0.60f), modifier = Modifier.size(13.dp))
                     }
-                    "document" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.AttachFile, null, tint = Color.White, modifier = Modifier.size(25.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(message.media?.fileName ?: "Document", color = Color.White, fontSize = 11.sp)
-                    }
-                    "poll" -> Column {
-                        Text("📊 Poll", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Text(message.body.ifBlank { "Open poll" }, color = Color.White, fontSize = 11.sp)
-                    }
-                    else -> Text(message.body.ifBlank { if (message.e2ee != null) "🔒 Encrypted message" else "" }, color = Color.White, fontSize = 13.sp, lineHeight = 19.sp)
-                }
-            }
-            if (message.reactions.isNotEmpty()) {
-                Spacer(Modifier.height(5.dp))
-                Text(message.reactions.joinToString("  ") { "${it.emoji} ${it.count}" }, color = Color.White, fontSize = 10.sp)
-            }
-            Spacer(Modifier.height(5.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                if (message.pinnedAt != null) { Icon(Icons.Outlined.PushPin, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(10.dp)); Spacer(Modifier.width(3.dp)) }
-                Text(formatTime(message.createdAt), color = Color.White.copy(alpha = 0.60f), fontSize = 9.sp)
-                if (isMine) {
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (readByPeer) "✓✓" else "✓", color = if (readByPeer) Color(0xFFB7DDFF) else Color.White.copy(alpha = 0.60f), fontSize = 9.sp)
-                }
-                if (message.editedAt != null) { Spacer(Modifier.width(4.dp)); Text("edited", color = Color.White.copy(alpha = 0.55f), fontSize = 8.sp) }
-                if (message.id.startsWith("local-") && !message.id.startsWith("preview")) { Spacer(Modifier.width(4.dp)); Icon(Icons.Outlined.Schedule, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(11.dp)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CallsScreen(vm: FChatViewModel) {
-    var selectedChatId by remember { mutableStateOf("") }
-    var callKind by remember { mutableStateOf("voice") }
-    LaunchedEffect(Unit) { vm.loadCallOverview() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 25.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Calls", color = FChatColors.Text, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                Text("Voice and video, together.", color = FChatColors.Muted, fontSize = 12.sp)
-            }
-            IconButton(onClick = { vm.loadCallOverview() }) { Icon(Icons.Outlined.Refresh, "Refresh calls", tint = FChatColors.PurpleBright) }
-        }
-        Spacer(Modifier.height(15.dp))
-        GlassCard(Modifier.fillMaxWidth(), radius = 23.dp, innerPadding = 15.dp) {
-            Text("START A CALL", color = FChatColors.PurpleBright, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-            Spacer(Modifier.height(9.dp))
-            Text("Choose a conversation", color = FChatColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Spacer(Modifier.height(8.dp))
-            vm.chats.filter { it.kind in setOf("direct", "group", "channel") }.forEach { chat ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(if (selectedChatId == chat.id) Color(0x337F5AD8) else Color.White.copy(alpha = 0.035f)).clickable { selectedChatId = chat.id }.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(chat.name, 32.dp)
-                    Spacer(Modifier.width(9.dp))
-                    Text(chat.name, color = FChatColors.Text, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    if (selectedChatId == chat.id) Icon(Icons.Outlined.CheckCircle, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(16.dp))
-                }
-                Spacer(Modifier.height(6.dp))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip("Voice", callKind == "voice") { callKind = "voice" }
-                FilterChip("Video", callKind == "video") { callKind = "video" }
-            }
-            PrimaryButton("Start ${callKind} call", vm.isLoading, Modifier.fillMaxWidth()) {
-                if (selectedChatId.isBlank()) vm.showNotice("Select a direct chat, group or channel first.") else vm.startCall(selectedChatId, callKind)
-            }
-            Text("FChaT creates the call session and joins it through your backend.", color = FChatColors.Faint, fontSize = 9.sp, modifier = Modifier.padding(top = 8.dp))
-        }
-        Spacer(Modifier.height(13.dp))
-        GlassCard(Modifier.fillMaxWidth(), radius = 21.dp, innerPadding = 13.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("CALL ACTIVITY", color = FChatColors.Text, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = { vm.loadCallOverview() }) { Text("Refresh", color = FChatColors.PurpleBright, fontSize = 10.sp) }
-            }
-            Text(vm.callOverview ?: "Loading active calls, scheduled calls and history…", color = FChatColors.Muted, fontSize = 9.sp, lineHeight = 14.sp)
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Voice & Video Calls" }) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-            Icon(Icons.Outlined.Tune, null, tint = FChatColors.PurpleBright); Spacer(Modifier.width(7.dp)); Text("Call history, scheduling, links and controls", color = FChatColors.Text, fontSize = 11.sp)
-        }
-        Spacer(Modifier.height(20.dp))
-    }
-}
-
-@Composable
-private fun PeopleScreen(vm: FChatViewModel) {
-    var showAddContact by remember { mutableStateOf(false) }
-    var contactEmail by remember { mutableStateOf("") }
-    var usernameQuery by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Text("People", color = FChatColors.Text, fontSize = 29.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 25.dp, bottom = 5.dp))
-        Text("Find your people and start a conversation.", color = FChatColors.Muted, fontSize = 12.sp)
-        Spacer(Modifier.height(15.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(
-                value = usernameQuery, onValueChange = { usernameQuery = it }, modifier = Modifier.weight(1f).clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = 0.05f)).padding(horizontal = 12.dp, vertical = 13.dp),
-                singleLine = true, textStyle = MaterialTheme.typography.bodySmall.copy(color = FChatColors.Text, fontSize = 12.sp), cursorBrush = SolidColor(FChatColors.PurpleBright),
-                decorationBox = { inner -> Box { if (usernameQuery.isEmpty()) Text("Find people by @username…", color = FChatColors.Faint, fontSize = 11.sp); inner() } }
-            )
-            Spacer(Modifier.width(8.dp))
-            IconButton(onClick = { vm.searchPeople(usernameQuery) }) { Icon(Icons.Outlined.Search, "Search people", tint = FChatColors.PurpleBright) }
-        }
-        vm.userSearchResults.forEach { result ->
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.04f)).clickable { vm.startConversation(result) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(result.displayName, 36.dp)
-                Spacer(Modifier.width(9.dp))
-                Column(Modifier.weight(1f)) { Text(result.displayName, color = FChatColors.Text, fontSize = 11.sp); Text(result.username?.let { "@$it" } ?: "FChaT user", color = FChatColors.Muted, fontSize = 9.sp) }
-                Icon(Icons.Outlined.ChatBubbleOutline, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(17.dp))
-            }
-            Spacer(Modifier.height(6.dp))
-        }
-        Spacer(Modifier.height(10.dp))
-        GlassCard(Modifier.fillMaxWidth(), radius = 20.dp) {
-            Row(Modifier.clickable { showAddContact = true }.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.PersonAddAlt1, null, tint = FChatColors.PurpleBright)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Add a new contact", color = FChatColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                    Text("Your contacts help you find people on FChaT.", color = FChatColors.Muted, fontSize = 10.sp)
-                }
-                Icon(Icons.Outlined.ChevronRight, null, tint = FChatColors.Faint)
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        Text("CONTACTS", color = FChatColors.Faint, fontSize = 9.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(9.dp))
-        if (vm.contacts.isEmpty()) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { Text("Your contacts will appear here.", color = FChatColors.Muted, fontSize = 12.sp) }
-        } else {
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                items(vm.contacts, key = { it.id }) { contact ->
-                    ContactRow(contact) { vm.startConversation(contact) }
+                    if (message.editedAt != null) { Spacer(Modifier.width(4.dp)); Text("edited", color = Color.White.copy(alpha = 0.55f), fontSize = 8.sp) }
+                    if (pending) { Spacer(Modifier.width(4.dp)); Icon(Icons.Outlined.Schedule, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(11.dp)) }
                 }
             }
         }
     }
-    if (showAddContact) {
-        AlertDialog(
-            onDismissRequest = { showAddContact = false; contactEmail = "" },
-            containerColor = Color(0xFF211D35),
-            title = { Text("Add a contact", color = FChatColors.Text) },
-            text = {
-                Column {
-                    Text("Add someone who already has an FChaT account using their exact email address.", color = FChatColors.Muted, fontSize = 12.sp)
-                    Spacer(Modifier.height(13.dp))
-                    FChatTextField(contactEmail, { contactEmail = it }, "Email address", keyboardType = KeyboardType.Email)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.addContactByEmail(contactEmail); showAddContact = false; contactEmail = "" }) {
-                    Text("Add contact", color = FChatColors.PurpleBright)
-                }
-            },
-            dismissButton = { TextButton(onClick = { showAddContact = false }) { Text("Cancel", color = FChatColors.Muted) } }
-        )
-    }
-}
-
-@Composable
-private fun ContactRow(contact: Contact, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = 0.045f))
-            .border(1.dp, Color.White.copy(alpha = 0.055f), RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Avatar(contact.displayName, 45.dp, contact.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = contact.avatarUrl)
-        Spacer(Modifier.width(11.dp))
-        Column(Modifier.weight(1f)) {
-            Text(contact.displayName, color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(contact.username?.let { "@$it" } ?: contact.email, color = FChatColors.Muted, fontSize = 10.sp)
-        }
-        Icon(Icons.Outlined.ChatBubbleOutline, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(19.dp))
-    }
-}
-
-@Composable
-private fun SettingsScreen(vm: FChatViewModel) {
-    var showPasswordDialog by remember { mutableStateOf(false) }
-    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) vm.uploadAvatar(uri)
-    }
-    var password by remember { mutableStateOf("") }
-    val user = vm.user
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Text("Settings", color = FChatColors.Text, fontSize = 29.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 25.dp, bottom = 16.dp))
-        GlassCard(Modifier.fillMaxWidth(), radius = 25.dp) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(user?.displayName ?: "FChaT", 58.dp, imageUrl = user?.avatarUrl)
-                Spacer(Modifier.width(13.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(user?.displayName ?: "Your profile", color = FChatColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(user?.username?.let { "@$it" } ?: (user?.email ?: "Not signed in"), color = FChatColors.Muted, fontSize = 11.sp)
-                    if (!user?.bio.isNullOrBlank()) Text(user?.bio.orEmpty(), color = FChatColors.Faint, fontSize = 10.sp, maxLines = 1)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    TextButton(onClick = { avatarPicker.launch("image/*") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
-                        Text("Edit photo", color = FChatColors.PurpleBright, fontSize = 9.sp)
-                    }
-                    if (!user?.avatarUrl.isNullOrBlank()) {
-                        TextButton(onClick = { vm.deleteAvatar() }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
-                            Text("Remove", color = Color(0xFFFF9DAE), fontSize = 9.sp)
-                        }
-                    }
-                }
-            }
-        }
-        if (vm.isPreview) {
-            Text("PREVIEW BUILD", color = FChatColors.PurpleBright, fontSize = 9.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(top = 15.dp, bottom = 5.dp))
-            Text("Add your API key in local.properties to connect your real account.", color = FChatColors.Muted, fontSize = 10.sp)
-        }
-        if (user?.hasPassword == false && !vm.isPreview) {
-            Spacer(Modifier.height(12.dp))
-            GlassCard(Modifier.fillMaxWidth(), radius = 18.dp) {
-                Row(Modifier.clickable { showPasswordDialog = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Lock, null, tint = FChatColors.PurpleBright)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Unlock all features", color = FChatColors.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Create your FChaT password to use chats and more.", color = FChatColors.Muted, fontSize = 10.sp)
-                    }
-                    Icon(Icons.Outlined.ChevronRight, null, tint = FChatColors.Faint)
-                }
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        SettingsSection("ACCOUNT") {
-            SettingsRow(Icons.Outlined.PersonOutline, "Personal information", "Name, username and bio") { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Social & Profiles" }) }
-            SettingsRow(Icons.Outlined.Shield, "Privacy and security", "Control who can find and message you") { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Privacy, Encryption & Platform" }) }
-            SettingsRow(Icons.Outlined.Devices, "Active sessions", "Manage devices signed in to your account") { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Account & Security" }) }
-        }
-        Spacer(Modifier.height(12.dp))
-        SettingsSection("PREFERENCES") {
-            SettingsRow(Icons.Outlined.NotificationsNone, "Notifications", "Messages, calls and sounds") { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Privacy, Encryption & Platform" }) }
-            SettingsRow(Icons.Outlined.Palette, "Appearance", "Dark mode · Purple glass") { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Privacy, Encryption & Platform" }) }
-            SettingsRow(Icons.Outlined.Storage, "Data and storage", "Media and cache controls") { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Media & Stickers" }) }
-        }
-        Spacer(Modifier.height(12.dp))
-        SettingsSection("MORE") {
-            SettingsRow(Icons.Outlined.HelpOutline, "Help and support", "Get help with FChaT") { vm.openFeatureModule(com.fchat.mobile.data.FeatureCatalog.modules.first { it.title == "Platform & Other" }) }
-            SettingsRow(Icons.Outlined.Info, "About FChaT", "Version 0.2.0") { vm.showNotice("FChaT 0.4.0 · Native Android · Kotlin + Compose") }
-        }
-        Spacer(Modifier.height(14.dp))
-        OutlinedButton(
-            onClick = { vm.logout() },
-            modifier = Modifier.fillMaxWidth().height(49.dp),
-            shape = RoundedCornerShape(17.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x66FF8298)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF9BAE))
-        ) {
-            Icon(Icons.Outlined.Logout, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(8.dp)); Text("Log out", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(12.dp))
-    }
-    if (showPasswordDialog) {
-        AlertDialog(
-            onDismissRequest = { showPasswordDialog = false; password = "" },
-            containerColor = Color(0xFF211D35),
-            title = { Text("Create password", color = FChatColors.Text) },
-            text = {
-                Column {
-                    Text("Your password unlocks messaging and the rest of FChaT. It is not used to sign in.", color = FChatColors.Muted, fontSize = 12.sp)
-                    Spacer(Modifier.height(14.dp))
-                    FChatTextField(password, { password = it }, "At least 8 characters", keyboardType = KeyboardType.Password, password = true)
-                }
-            },
-            confirmButton = { TextButton(onClick = { vm.createPassword(password); showPasswordDialog = false; password = "" }) { Text("Create", color = FChatColors.PurpleBright) } },
-            dismissButton = { TextButton(onClick = { showPasswordDialog = false }) { Text("Cancel", color = FChatColors.Muted) } }
-        )
-    }
-}
-
-@Composable
-private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column {
-        Text(title, color = FChatColors.Faint, fontSize = 9.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 5.dp, bottom = 7.dp))
-        GlassCard(Modifier.fillMaxWidth(), radius = 20.dp, innerPadding = 3.dp, content = content)
-    }
-}
-
-@Composable
-private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFF8F68F9).copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(17.dp))
-        }
-        Spacer(Modifier.width(11.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = FChatColors.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = FChatColors.Faint, fontSize = 9.sp)
-        }
-        Icon(Icons.Outlined.ChevronRight, null, tint = FChatColors.Faint, modifier = Modifier.size(17.dp))
-    }
-}
-
-@Composable
-private fun BottomNavigationBar(vm: FChatViewModel) {
-    Row(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, top = 7.dp, bottom = 8.dp)
-            .clip(RoundedCornerShape(25.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xE6252138), Color(0xE91A172A))))
-            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(25.dp))
-            .padding(horizontal = 7.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        NavItem("Chats", Icons.Outlined.ChatBubbleOutline, vm.tab == FChatViewModel.MainTab.CHATS, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.CHATS) }
-        NavItem("Calls", Icons.Outlined.Call, vm.tab == FChatViewModel.MainTab.CALLS, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.CALLS) }
-        NavItem("Explore", Icons.Outlined.Explore, vm.tab == FChatViewModel.MainTab.EXPLORE, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.EXPLORE) }
-        NavItem("People", Icons.Outlined.PeopleAlt, vm.tab == FChatViewModel.MainTab.PEOPLE, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.PEOPLE) }
-        NavItem("Settings", Icons.Outlined.Settings, vm.tab == FChatViewModel.MainTab.SETTINGS, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.SETTINGS) }
-    }
-}
-
-@Composable
-private fun NavItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.clip(RoundedCornerShape(17.dp)).clickable(onClick = onClick)
-            .background(if (selected) Color(0xFF7651D0).copy(alpha = 0.27f) else Color.Transparent)
-            .padding(vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(icon, null, tint = if (selected) FChatColors.PurpleBright else FChatColors.Faint, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.height(3.dp))
-        Text(label, color = if (selected) FChatColors.Text else FChatColors.Faint, fontSize = 9.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-    }
-}
-
-@Composable
-private fun BrandMark(size: androidx.compose.ui.unit.Dp) {
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.31f))
-            .background(Brush.linearGradient(listOf(Color(0xFFB18AFF), Color(0xFF7045D6), Color(0xFF38236E))))
-            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(size * 0.31f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(Icons.Rounded.Forum, null, tint = Color.White, modifier = Modifier.size(size * 0.52f))
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = size * 0.17f, bottom = size * 0.16f).size(size * 0.12f).clip(CircleShape).background(Color(0xFFD8C9FF)))
-    }
-}
-
-@Composable
-private fun Avatar(name: String, size: androidx.compose.ui.unit.Dp, online: Boolean = false, imageUrl: String? = null) {
-    val palette = listOf(
-        listOf(Color(0xFF9867EA), Color(0xFF453078)),
-        listOf(Color(0xFF4D9AA4), Color(0xFF28545F)),
-        listOf(Color(0xFFDB8C7B), Color(0xFF7C435E)),
-        listOf(Color(0xFF6489D8), Color(0xFF39477E)),
-        listOf(Color(0xFFB98B54), Color(0xFF694C65))
-    )
-    val colors = palette[abs(name.hashCode()) % palette.size]
-    Box(Modifier.size(size)) {
-        Box(
-            Modifier.fillMaxSize().clip(CircleShape)
-                .background(Brush.linearGradient(colors))
-                .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (!imageUrl.isNullOrBlank()) {
-                FChatImage(imageUrl, contentDescription = "$name avatar", modifier = Modifier.fillMaxSize().clip(CircleShape))
-            } else {
-                Text(name.trim().take(1).uppercase().ifBlank { "F" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp)
-            }
-        }
-        if (online) Box(Modifier.align(Alignment.BottomEnd).size(size * 0.23f).clip(CircleShape).background(FChatColors.Green).border(2.dp, FChatColors.Background, CircleShape))
-    }
-}
-
-@Composable
-private fun GlassSearchField(value: String, onValueChange: (String) -> Unit, onSearch: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp).clip(RoundedCornerShape(17.dp))
-            .background(Color.White.copy(alpha = 0.055f)).border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(17.dp))
-            .padding(horizontal = 13.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Outlined.Search, null, tint = FChatColors.Faint, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.width(9.dp))
-        BasicTextField(value, onValueChange, modifier = Modifier.weight(1f), singleLine = true, textStyle = MaterialTheme.typography.bodySmall.copy(color = FChatColors.Text, fontSize = 12.sp), cursorBrush = SolidColor(FChatColors.PurpleBright), decorationBox = { inner ->
-            Box {
-                if (value.isEmpty()) Text("Search messages or people…", color = FChatColors.Faint, fontSize = 12.sp)
-                inner()
-            }
-        })
-        IconButton(onClick = onSearch, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Outlined.Search, "Search all chats", tint = FChatColors.PurpleBright, modifier = Modifier.size(17.dp))
-        }
-    }
-}
-
-@Composable
-private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(CircleShape).background(if (selected) Brush.linearGradient(listOf(Color(0xFF8A61EB), Color(0xFF6344BC))) else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.035f))))
-            .border(1.dp, if (selected) Color.White.copy(alpha = 0.19f) else Color.White.copy(alpha = 0.055f), CircleShape)
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp)
-    ) { Text(label, color = if (selected) Color.White else FChatColors.Muted, fontSize = 10.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) }
-}
-
-@Composable
-private fun GlassCard(
-    modifier: Modifier = Modifier,
-    radius: androidx.compose.ui.unit.Dp = 22.dp,
-    innerPadding: androidx.compose.ui.unit.Dp = 0.dp,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(
-        modifier.clip(RoundedCornerShape(radius))
-            .background(Brush.linearGradient(listOf(Color(0xFF29233F).copy(alpha = 0.72f), Color(0xFF171526).copy(alpha = 0.86f))))
-            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(radius))
-            .padding(innerPadding),
-        content = content
-    )
-}
-
-@Composable
-private fun FChatTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    hint: String,
-    leading: @Composable (() -> Unit)? = null,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    password: Boolean = false
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        placeholder = { Text(hint, color = FChatColors.Faint, fontSize = 13.sp) },
-        leadingIcon = leading,
-        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-        shape = RoundedCornerShape(17.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = FChatColors.Text,
-            unfocusedTextColor = FChatColors.Text,
-            focusedBorderColor = FChatColors.PurpleBright.copy(alpha = 0.65f),
-            unfocusedBorderColor = Color.White.copy(alpha = 0.11f),
-            focusedContainerColor = Color.White.copy(alpha = 0.055f),
-            unfocusedContainerColor = Color.White.copy(alpha = 0.045f),
-            cursorColor = FChatColors.PurpleBright
-        )
-    )
-}
-
-@Composable
-private fun PrimaryButton(label: String, loading: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = !loading,
-        modifier = modifier.height(51.dp),
-        shape = RoundedCornerShape(17.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = FChatColors.Purple, disabledContainerColor = FChatColors.Purple.copy(alpha = 0.5f)),
-        contentPadding = PaddingValues(horizontal = 18.dp)
-    ) {
-        if (loading) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-        else {
-            Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Spacer(Modifier.width(8.dp)); Icon(Icons.Outlined.ArrowForward, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        }
-    }
-}
-
-private fun formatTime(timestamp: Long?): String {
-    if (timestamp == null || timestamp <= 0L) return ""
-    return runCatching { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp)) }.getOrDefault("")
 }
 
 @Composable
@@ -1229,9 +1194,13 @@ private fun PollMessageContent(message: Message, onVote: (List<String>) -> Unit)
         return
     }
     var selected by remember(poll.id) { mutableStateOf<Set<String>>(emptySet()) }
-    Column(Modifier.widthIn(min = 200.dp, max = 270.dp)) {
-        Text("POLL", color = Color.White.copy(alpha = 0.68f), fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-        Spacer(Modifier.height(5.dp))
+    Column(Modifier.widthIn(min = 210.dp, max = 280.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Poll, null, tint = FChatColors.Lavender, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(if (poll.quiz) "QUIZ" else "POLL", color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        }
+        Spacer(Modifier.height(4.dp))
         Text(poll.question, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         poll.options.forEach { option ->
@@ -1240,7 +1209,7 @@ private fun PollMessageContent(message: Message, onVote: (List<String>) -> Unit)
             val percent = (option.votes * 100 / total).coerceIn(0, 100)
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp))
-                    .background(if (chosen) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.075f))
+                    .background(if (chosen) Color.White.copy(alpha = 0.20f) else if (option.voted) FChatColors.Purple.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.075f))
                     .clickable(enabled = !poll.closed && !option.voted) {
                         selected = if (poll.multipleChoice) {
                             if (chosen) selected - option.id else selected + option.id
@@ -1248,26 +1217,436 @@ private fun PollMessageContent(message: Message, onVote: (List<String>) -> Unit)
                     }.padding(horizontal = 9.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(option.text, color = Color.White, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                if (poll.totalVotes > 0 || poll.closed) Text("$percent%", color = Color.White.copy(alpha = 0.75f), fontSize = 9.sp)
-                if (option.voted) Icon(Icons.Outlined.CheckCircle, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                Text(option.text, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                if (poll.totalVotes > 0 || poll.closed) Text("$percent%", color = Color.White.copy(alpha = 0.78f), fontSize = 9.sp)
+                if (option.voted) { Spacer(Modifier.width(4.dp)); Icon(Icons.Outlined.CheckCircle, null, tint = FChatColors.Lavender, modifier = Modifier.size(13.dp)) }
             }
         }
         if (!poll.closed && selected.isNotEmpty()) {
             TextButton(onClick = { onVote(selected.toList()); selected = emptySet() }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
-                Text("Vote", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Vote", color = FChatColors.Lavender, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Text("${poll.totalVotes} votes${if (poll.closed) " · closed" else if (poll.anonymous) " · anonymous" else ""}", color = Color.White.copy(alpha = 0.65f), fontSize = 8.sp)
+        Text("${poll.totalVotes} votes${if (poll.closed) " · closed" else if (poll.anonymous) " · anonymous" else ""}", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
-private fun kindLabel(kind: String?): String = when (kind) {
-    "photo" -> "Photo"
-    "voice" -> "Voice message"
-    "video" -> "Video"
-    "audio" -> "Audio"
-    "document" -> "Document"
-    "poll" -> "Poll"
-    else -> "No messages yet"
+/* --------------------------------------------------------------- Calls */
+
+@Composable
+private fun CallsScreen(vm: FChatViewModel) {
+    var selectedChatId by remember { mutableStateOf("") }
+    var callKind by remember { mutableStateOf("voice") }
+    var showChatPicker by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.loadCalls() }
+    val callableChats = vm.chats.filter { it.kind in setOf("direct", "group", "channel") && !it.archived }
+    val selectedChat = callableChats.firstOrNull { it.id == selectedChatId }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Calls", color = FChatColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text("Voice and video sessions for your chats.", color = FChatColors.Muted, fontSize = 12.sp)
+            }
+            IconButton(onClick = { vm.loadCalls() }) { Icon(Icons.Outlined.Refresh, "Refresh calls", tint = FChatColors.PurpleBright) }
+        }
+        Spacer(Modifier.height(12.dp))
+        GlassCard(Modifier.fillMaxWidth(), radius = 23.dp, innerPadding = 15.dp) {
+            SectionLabel("Start a call")
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = 0.05f)).clickable { showChatPicker = true }.padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selectedChat != null) Avatar(selectedChat.name, 36.dp, imageUrl = selectedChat.peer?.avatarUrl ?: selectedChat.avatarUrl)
+                else Icon(Icons.Outlined.Forum, null, tint = FChatColors.PurpleBright)
+                Spacer(Modifier.width(10.dp))
+                Text(selectedChat?.name ?: "Choose a conversation", color = if (selectedChat != null) FChatColors.Text else FChatColors.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Outlined.ChevronRight, null, tint = FChatColors.Faint)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip("Voice", callKind == "voice") { callKind = "voice" }
+                FilterChip("Video", callKind == "video") { callKind = "video" }
+            }
+            Spacer(Modifier.height(8.dp))
+            PrimaryButton("Start ${callKind} call", vm.isLoading, Modifier.fillMaxWidth()) {
+                if (selectedChatId.isBlank()) vm.showNotice("Choose a conversation first.") else vm.startCall(selectedChatId, callKind)
+            }
+        }
+        if (vm.callsActive.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            SectionLabel("Active now")
+            Spacer(Modifier.height(7.dp))
+            vm.callsActive.forEach { call -> CallRow(call, active = true); Spacer(Modifier.height(6.dp)) }
+        }
+        if (vm.callsScheduled.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            SectionLabel("Scheduled")
+            Spacer(Modifier.height(7.dp))
+            vm.callsScheduled.forEach { call -> CallRow(call); Spacer(Modifier.height(6.dp)) }
+        }
+        Spacer(Modifier.height(16.dp))
+        SectionLabel("Recent calls")
+        Spacer(Modifier.height(7.dp))
+        if (vm.callsHistory.isEmpty() && vm.callsActive.isEmpty() && vm.callsScheduled.isEmpty()) {
+            EmptyState(icon = Icons.Outlined.Call, title = "No calls yet", subtitle = "Start a voice or video call from any chat.")
+        } else {
+            vm.callsHistory.take(30).forEach { call -> CallRow(call); Spacer(Modifier.height(6.dp)) }
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+    if (showChatPicker) {
+        AlertDialog(
+            onDismissRequest = { showChatPicker = false },
+            containerColor = Color(0xFF211D35),
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Choose a chat", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    if (callableChats.isEmpty()) Text("No chat is available for calls.", color = FChatColors.Muted, fontSize = 12.sp)
+                    callableChats.forEach { chat ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { selectedChatId = chat.id; showChatPicker = false }.padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(chat.name, 36.dp, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
+                            Spacer(Modifier.width(10.dp))
+                            Text(chat.name, color = FChatColors.Text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (chat.id == selectedChatId) Icon(Icons.Outlined.CheckCircle, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showChatPicker = false }) { Text("Close", color = FChatColors.PurpleBright) } }
+        )
+    }
+}
+
+@Composable
+private fun CallRow(call: CallInfo, active: Boolean = false) {
+    val incoming = call.direction == "incoming" || call.direction == "missed"
+    val missed = call.direction == "missed"
+    GlassCard(Modifier.fillMaxWidth(), radius = 18.dp, innerPadding = 12.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background((if (missed) Color(0xFFFF7B91) else FChatColors.Purple).copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(
+                    when {
+                        call.kind == "video" -> Icons.Outlined.Videocam
+                        incoming -> Icons.Outlined.CallReceived
+                        else -> Icons.Outlined.CallMade
+                    },
+                    null, tint = if (missed) Color(0xFFFF9DAE) else FChatColors.PurpleBright, modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    call.title?.takeIf { it.isNotBlank() }
+                        ?: call.participants.firstOrNull { it.displayName != null }?.displayName
+                        ?: if (call.kind == "video") "Video call" else "Voice call",
+                    color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    buildString {
+                        append(call.kind.replaceFirstChar { it.uppercase() })
+                        if (active) append(" · active")
+                        else if (missed) append(" · missed")
+                        call.durationMs?.takeIf { it > 0 }?.let { append(" · ${it / 1000L}s") }
+                        call.endedAt?.let { if (!active) append(" · ${formatChatTime(it)}") }
+                        call.startedAt?.let { if (active) append(" · ${formatChatTime(it)}") }
+                    },
+                    color = if (missed) Color(0xFFFF9DAE) else FChatColors.Muted, fontSize = 10.sp
+                )
+            }
+            if (active) Box(Modifier.size(8.dp).clip(CircleShape).background(FChatColors.Green))
+        }
+    }
+}
+
+/* --------------------------------------------------------------- People */
+
+@Composable
+private fun PeopleScreen(vm: FChatViewModel) {
+    var showAddContact by remember { mutableStateOf(false) }
+    var contactEmail by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.openTab(FChatViewModel.MainTab.CHATS) }) { Icon(Icons.Outlined.ArrowBack, "Back", tint = FChatColors.Text) }
+            Column(Modifier.weight(1f)) {
+                Text("People", color = FChatColors.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Find people and start a conversation.", color = FChatColors.Muted, fontSize = 11.sp)
+            }
+            IconButton(onClick = { showAddContact = true }) { Icon(Icons.Outlined.PersonAddAlt1, "Add contact", tint = FChatColors.PurpleBright) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                value = query, onValueChange = { query = it },
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = 0.05f)).padding(horizontal = 13.dp, vertical = 13.dp),
+                singleLine = true, textStyle = MaterialTheme.typography.bodySmall.copy(color = FChatColors.Text, fontSize = 12.sp), cursorBrush = SolidColor(FChatColors.PurpleBright),
+                decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search by @username…", color = FChatColors.Faint, fontSize = 12.sp); inner() } }
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = { vm.searchPeople(query) }) { Icon(Icons.Outlined.Search, "Search people", tint = FChatColors.PurpleBright) }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 10.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (vm.userSearchResults.isNotEmpty()) {
+                item { SectionLabel("Search results") }
+                items(vm.userSearchResults, key = { "search-${it.id}" }) { result ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(Color.White.copy(alpha = 0.045f)).border(1.dp, Color.White.copy(alpha = 0.055f), RoundedCornerShape(17.dp)).clickable { vm.startConversation(result) }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(result.displayName, 40.dp, imageUrl = result.avatarUrl)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(result.displayName, color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(result.username?.let { "@$it" } ?: "FChaT user", color = FChatColors.Muted, fontSize = 10.sp)
+                        }
+                        IconButton(onClick = { vm.startConversation(result) }) { Icon(Icons.Outlined.ChatBubbleOutline, "Start chat", tint = FChatColors.PurpleBright, modifier = Modifier.size(19.dp)) }
+                        IconButton(onClick = { vm.blockUser(result.id) }) { Icon(Icons.Outlined.Block, "Block user", tint = FChatColors.Faint, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+                item { Spacer(Modifier.height(6.dp)) }
+            }
+            item {
+                GlassCard(Modifier.fillMaxWidth(), radius = 18.dp) {
+                    Row(Modifier.clickable { showAddContact = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(FChatColors.Purple.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.PersonAddAlt1, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(19.dp))
+                        }
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Add a contact", color = FChatColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text("Use the exact email of an existing FChaT account.", color = FChatColors.Muted, fontSize = 10.sp)
+                        }
+                        Icon(Icons.Outlined.ChevronRight, null, tint = FChatColors.Faint)
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(2.dp)); SectionLabel("Contacts") }
+            if (vm.contacts.isEmpty()) {
+                item { EmptyState(icon = Icons.Outlined.PeopleAlt, title = "No contacts yet", subtitle = "Add someone by email or search by username.") }
+            } else {
+                items(vm.contacts, key = { "contact-${it.id}" }) { contact ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(Color.White.copy(alpha = 0.045f)).border(1.dp, Color.White.copy(alpha = 0.055f), RoundedCornerShape(17.dp)).clickable { vm.startConversation(contact) }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(contact.displayName, 42.dp, contact.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = contact.avatarUrl)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(contact.displayName, color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(contact.username?.let { "@$it" } ?: contact.email, color = FChatColors.Muted, fontSize = 10.sp)
+                        }
+                        IconButton(onClick = { vm.startConversation(contact) }) { Icon(Icons.Outlined.ChatBubbleOutline, "Start chat", tint = FChatColors.PurpleBright, modifier = Modifier.size(19.dp)) }
+                        IconButton(onClick = { vm.removeContact(contact) }) { Icon(Icons.Outlined.PersonRemove, "Remove contact", tint = FChatColors.Faint, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
+    }
+    if (showAddContact) {
+        var contactEmailState by remember { mutableStateOf(contactEmail) }
+        AlertDialog(
+            onDismissRequest = { showAddContact = false; contactEmail = "" },
+            containerColor = Color(0xFF211D35),
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Add a contact", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("Add someone who already has a FChaT account using their exact email address.", color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                    Spacer(Modifier.height(12.dp))
+                    FChatTextField(contactEmailState, { contactEmailState = it; contactEmail = it }, "Email address", keyboardType = KeyboardType.Email)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.addContactByEmail(contactEmailState); showAddContact = false; contactEmail = ""; contactEmailState = "" }) {
+                    Text("Add contact", color = FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showAddContact = false; contactEmail = "" }) { Text("Cancel", color = FChatColors.Muted) } }
+        )
+    }
+}
+
+/* --------------------------------------------------------------- Settings */
+
+@Composable
+private fun SettingsScreen(vm: FChatViewModel) {
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) vm.uploadAvatar(uri)
+    }
+    val user = vm.user
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        Text("Settings", color = FChatColors.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 14.dp))
+        GlassCard(Modifier.fillMaxWidth(), radius = 25.dp) {
+            Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    Avatar(user?.displayName ?: "FChaT", 60.dp, online = !vm.isPreview, imageUrl = user?.avatarUrl)
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).size(22.dp).clip(CircleShape).background(FChatColors.Purple).clickable { avatarPicker.launch("image/*") },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Outlined.CameraAlt, "Change photo", tint = Color.White, modifier = Modifier.size(12.dp)) }
+                }
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(user?.displayName ?: "Your profile", color = FChatColors.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (!user?.emojiStatus.isNullOrBlank()) { Spacer(Modifier.width(5.dp)); Text(user?.emojiStatus.orEmpty(), fontSize = 13.sp) }
+                    }
+                    Text(user?.username?.let { "@$it" } ?: (user?.email ?: "Not signed in"), color = FChatColors.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!user?.bio.isNullOrBlank()) Text(user?.bio.orEmpty(), color = FChatColors.Faint, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { vm.openFeature("Account & Security") }) { Icon(Icons.Outlined.Edit, "Edit profile", tint = FChatColors.PurpleBright, modifier = Modifier.size(18.dp)) }
+            }
+        }
+        if (vm.isPreview) {
+            Spacer(Modifier.height(12.dp))
+            Text("PREVIEW BUILD", color = FChatColors.PurpleBright, fontSize = 9.sp, letterSpacing = 1.5.sp)
+            Text("Add your API key in local.properties to connect your real account.", color = FChatColors.Muted, fontSize = 10.sp)
+        }
+        if (user?.hasPassword == false && !vm.isPreview) {
+            Spacer(Modifier.height(12.dp))
+            GlassCard(Modifier.fillMaxWidth(), radius = 18.dp) {
+                Row(Modifier.clickable { showPasswordDialog = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFC36D).copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Lock, null, tint = Color(0xFFFFC36D), modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Unlock all features", color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Create your FChaT password to use chats and more.", color = FChatColors.Muted, fontSize = 10.sp)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null, tint = FChatColors.Faint)
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        SettingsSection("ACCOUNT") {
+            SettingsRow(Icons.Outlined.PersonOutline, "Account & security", "Profile, username, password, sessions") { vm.openFeature("Account & Security") }
+            SettingsRow(Icons.Outlined.Shield, "Privacy & encryption", "Last seen, read receipts, E2EE, private mode") { vm.openFeature("Privacy & Encryption") }
+            SettingsRow(Icons.Outlined.Block, "People & safety", "Contacts and blocked users") { vm.openFeature("People & Safety") }
+        }
+        Spacer(Modifier.height(12.dp))
+        SettingsSection("CHATS & DATA") {
+            SettingsRow(Icons.Outlined.FolderCopy, "Chat folders", "Organize your chats") { vm.openFeature("Organization") }
+            SettingsRow(Icons.Outlined.Storage, "Data and storage", "Media usage and sticker packs") { vm.openFeature("Media & Stickers") }
+            SettingsRow(Icons.Outlined.NotificationsNone, "Notifications & privacy", "Message and call privacy") { vm.openFeature("Privacy & Encryption") }
+        }
+        Spacer(Modifier.height(12.dp))
+        SettingsSection("MORE") {
+            SettingsRow(Icons.Outlined.HelpOutline, "Help and about", "FChaT ${if (vm.isPreview) "preview" else "0.5.0"} · Android") { vm.showNotice("FChaT 0.5.0 · Native Android · Kotlin + Compose") }
+        }
+        Spacer(Modifier.height(14.dp))
+        OutlinedButton(
+            onClick = { vm.logout() },
+            modifier = Modifier.fillMaxWidth().height(49.dp),
+            shape = RoundedCornerShape(17.dp),
+            border = BorderStroke(1.dp, Color(0x66FF8298)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF9BAE))
+        ) {
+            Icon(Icons.Outlined.Logout, null, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(8.dp)); Text("Log out", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+    if (showPasswordDialog) {
+        var passwordState by remember { mutableStateOf(password) }
+        AlertDialog(
+            onDismissRequest = { showPasswordDialog = false; password = "" },
+            containerColor = Color(0xFF211D35),
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Create password", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("Your password unlocks messaging and the rest of FChaT. You need it to get a login code by email.", color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                    Spacer(Modifier.height(14.dp))
+                    FChatTextField(passwordState, { passwordState = it; password = it }, "At least 8 characters", keyboardType = KeyboardType.Password, password = true)
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.createPassword(passwordState); showPasswordDialog = false; password = ""; passwordState = "" }) { Text("Create", color = FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold) } },
+            dismissButton = { TextButton(onClick = { showPasswordDialog = false; password = "" }) { Text("Cancel", color = FChatColors.Muted) } }
+        )
+    }
+}
+
+@Composable
+private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        SectionLabel(title, modifier = Modifier.padding(start = 5.dp, bottom = 7.dp))
+        GlassCard(Modifier.fillMaxWidth(), radius = 20.dp, innerPadding = 3.dp, content = content)
+    }
+}
+
+@Composable
+private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF8F68F9).copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = FChatColors.Faint, fontSize = 10.sp)
+        }
+        Icon(Icons.Outlined.ChevronRight, null, tint = FChatColors.Faint, modifier = Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun BottomNavigationBar(vm: FChatViewModel) {
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 5.dp, bottom = 6.dp)
+            .clip(RoundedCornerShape(25.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xE6252138), Color(0xE91A172A))))
+            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(25.dp))
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        NavItem("Chats", Icons.Outlined.ChatBubbleOutline, vm.tab == FChatViewModel.MainTab.CHATS && vm.screen == FChatViewModel.Screen.MAIN, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.CHATS) }
+        NavItem("Calls", Icons.Outlined.Call, vm.tab == FChatViewModel.MainTab.CALLS && vm.screen == FChatViewModel.Screen.CALLS, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.CALLS) }
+        NavItem("Explore", Icons.Outlined.Explore, (vm.tab == FChatViewModel.MainTab.EXPLORE && vm.screen in setOf(FChatViewModel.Screen.EXPLORE, FChatViewModel.Screen.FEATURE, FChatViewModel.Screen.PEOPLE)), Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.EXPLORE) }
+        NavItem("Settings", Icons.Outlined.Settings, vm.tab == FChatViewModel.MainTab.SETTINGS && vm.screen == FChatViewModel.Screen.SETTINGS, Modifier.weight(1f)) { vm.openTab(FChatViewModel.MainTab.SETTINGS) }
+    }
+}
+
+@Composable
+private fun NavItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(17.dp)).clickable(onClick = onClick)
+            .background(if (selected) Color(0xFF7651D0).copy(alpha = 0.27f) else Color.Transparent)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, null, tint = if (selected) FChatColors.PurpleBright else FChatColors.Faint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = if (selected) FChatColors.Text else FChatColors.Faint, fontSize = 9.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun GlassSearchField(value: String, onValueChange: (String) -> Unit, onSearch: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp).clip(RoundedCornerShape(17.dp))
+            .background(Color.White.copy(alpha = 0.055f)).border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(17.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.Search, null, tint = FChatColors.Faint, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(9.dp))
+        BasicTextField(
+            value, onValueChange,
+            modifier = Modifier.weight(1f), singleLine = true,
+            textStyle = MaterialTheme.typography.bodySmall.copy(color = FChatColors.Text, fontSize = 13.sp),
+            cursorBrush = SolidColor(FChatColors.PurpleBright),
+            decorationBox = { inner -> Box { if (value.isEmpty()) Text("Search chats, people and messages…", color = FChatColors.Faint, fontSize = 13.sp); inner() } }
+        )
+        IconButton(onClick = onSearch, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Outlined.Search, "Search all chats", tint = FChatColors.PurpleBright, modifier = Modifier.size(17.dp))
+        }
+    }
 }

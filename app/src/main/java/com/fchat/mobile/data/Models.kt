@@ -1,11 +1,15 @@
 package com.fchat.mobile.data
 
-import com.google.gson.annotations.SerializedName
+import com.google.gson.JsonElement
 
 data class ApiError(val error: String? = null, val code: String? = null)
 data class OkResponse(val ok: Boolean = false)
 
-data class EmailRequest(val email: String)
+data class EmailRequest(
+    val email: String,
+    val delivery: String? = null,
+    val password: String? = null
+)
 data class CodeRequest(val email: String, val code: String)
 data class DisplayNameRequest(val displayName: String)
 data class PasswordRequest(val password: String)
@@ -105,7 +109,8 @@ data class Message(
     val poll: PollInfo? = null,
     val expiresAt: Long? = null,
     val topicId: String? = null,
-    val e2ee: com.google.gson.JsonObject? = null
+    /** The server can return JSON null for this field. JsonElement accepts null without a crash. */
+    val e2ee: JsonElement? = null
 )
 
 data class MediaInfo(
@@ -247,5 +252,184 @@ data class DiscoverItem(
     val visibility: String? = null,
     val memberCount: Int = 0,
     val joined: Boolean = false,
+    val avatarUrl: String? = null,
+    val username: String? = null,
+    val description: String? = null
+)
+
+/* ---------- Feature screens data ---------- */
+
+data class SessionsResponse(val sessions: List<AuthSessionInfo> = emptyList())
+data class AuthSessionInfo(
+    val id: String,
+    val createdAt: Long? = null,
+    val expiresAt: Long? = null,
+    val current: Boolean = false,
+    val userAgent: String? = null
+)
+
+data class SecurityLogResponse(val events: List<SecurityEvent> = emptyList())
+data class SecurityEvent(
+    val id: String,
+    val event: String,
+    val ip: String? = null,
+    val userAgent: String? = null,
+    val createdAt: Long? = null
+)
+
+data class PrivacyResponse(val privacy: Privacy? = null)
+data class Privacy(
+    val discoverable: Boolean = true,
+    val dmPolicy: String = "everyone",
+    val lastSeen: String = "everyone",
+    val profilePhoto: String = "everyone",
+    val callsPrivacy: String = "everyone",
+    val groupInvitePrivacy: String = "everyone",
+    val storyPrivacy: String = "contacts",
+    val readReceipts: Boolean = true,
+    val typingIndicator: Boolean = true,
+    val autoArchiveNew: Boolean = false,
+    val e2eeDefault: Boolean = true,
+    val privateMode: Boolean = false
+)
+
+data class E2eeStatus(
+    val available: Boolean = true,
+    val default: Boolean = false,
+    val devices: Int = 0,
+    val backup: Boolean = false,
+    val algorithms: List<String> = emptyList()
+)
+
+data class NotesResponse(val notes: List<Note> = emptyList())
+data class Note(
+    val id: String,
+    val title: String = "",
+    val body: String = "",
+    val pinned: Boolean = false,
+    val updatedAt: Long? = null,
+    val createdAt: Long? = null
+)
+
+data class ListsResponse(val lists: List<TaskList> = emptyList())
+data class TaskList(
+    val id: String,
+    val title: String = "",
+    val items: List<TaskItem> = emptyList(),
+    val updatedAt: Long? = null
+)
+data class TaskItem(
+    val id: String,
+    val text: String = "",
+    val done: Boolean = false,
+    val position: Int = 0
+)
+
+data class EventsResponse(val events: List<EventInfo> = emptyList())
+data class EventInfo(
+    val id: String,
+    val title: String = "",
+    val description: String = "",
+    val location: String = "",
+    val startsAt: Long? = null,
+    val endsAt: Long? = null,
+    val myStatus: String? = null,
+    val going: Int = 0,
+    val maybe: Int = 0,
+    val notGoing: Int = 0
+)
+
+data class BotsResponse(val bots: List<BotInfo> = emptyList())
+data class BotInfo(
+    val id: String,
+    val name: String = "",
+    val username: String = "",
+    val description: String = "",
+    val about: String = "",
+    val commands: List<BotCommand> = emptyList()
+)
+data class BotCommand(val command: String = "", val description: String = "")
+data class BotCreateResponse(val bot: BotInfo? = null, val token: String? = null)
+
+data class FoldersResponse(val folders: List<FolderInfo> = emptyList())
+data class FolderInfo(
+    val id: String,
+    val name: String = "",
+    val icon: String? = null,
+    val position: Int = 0
+)
+
+data class BlocksResponse(val blocks: List<BlockItem> = emptyList())
+data class BlockItem(
+    val id: String,
+    val displayName: String? = null,
+    val username: String? = null,
+    val email: String? = null,
     val avatarUrl: String? = null
 )
+
+data class MediaUsage(
+    val usedBytes: Long = 0,
+    val quotaBytes: Long = 0,
+    val remainingBytes: Long = 0,
+    val dailyUsedBytes: Long = 0,
+    val dailyLimitBytes: Long = 0,
+    val mediaTtlDays: Int = 0,
+    val counts: Map<String, MediaKindUsage> = emptyMap()
+)
+data class MediaKindUsage(val count: Int = 0, val bytes: Long = 0)
+
+data class StickerPacksResponse(val packs: List<StickerPackInfo> = emptyList())
+data class StickerPackInfo(
+    val id: String,
+    val name: String = "",
+    val title: String = "",
+    val kind: String = "sticker"
+)
+
+data class CallsResponse(val calls: List<CallInfo> = emptyList())
+data class CallInfo(
+    val id: String,
+    val chatId: String? = null,
+    val kind: String = "voice",
+    val title: String? = null,
+    val status: String = "",
+    val startedAt: Long? = null,
+    val endedAt: Long? = null,
+    val durationMs: Long? = null,
+    val myState: String? = null,
+    val direction: String? = null,
+    val participants: List<CallParticipant> = emptyList()
+)
+data class CallParticipant(
+    val userId: String,
+    val displayName: String? = null,
+    val role: String? = null,
+    val state: String? = null
+)
+
+data class AutoRepliesResponse(val autoReplies: List<AutoReplyInfo> = emptyList())
+data class AutoReplyInfo(val id: String, val keyword: String = "", val reply: String = "")
+
+data class LabelsResponse(val labels: List<BusinessLabel> = emptyList())
+data class BusinessLabel(val id: String, val name: String = "", val color: String? = null)
+
+data class HighlightsResponse(val highlights: List<HighlightInfo> = emptyList())
+data class HighlightInfo(
+    val id: String,
+    val title: String = "",
+    val storyCount: Int = 0,
+    val coverUrl: String? = null
+)
+
+data class AiStatus(
+    val available: Boolean = false,
+    val model: String? = null,
+    val free: Boolean = false,
+    val features: List<String> = emptyList()
+)
+data class AiAnswer(val answer: String = "")
+
+data class UserResponseLite(val user: User? = null)
+
+data class StickerPacksMineResponse(val packs: List<StickerPackInfo> = emptyList())
