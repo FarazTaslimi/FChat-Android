@@ -50,7 +50,7 @@ object FChatColors {
     val Background: Color get() = if (darkState) Color(0xFF0A0913) else Color(0xFFF0F2F9)
     val BackgroundLift: Color get() = if (darkState) Color(0xFF111020) else Color(0xFFFFFFFF)
     val Surface: Color get() = if (darkState) Color(0xFF171527) else Color(0xFFFFFFFF)
-    val SurfaceSoft: Color get() = if (darkState) FChatColors.SurfaceSoft else Color(0xFFE5E9F4)
+    val SurfaceSoft: Color get() = if (darkState) Color(0xFF1F1C33) else Color(0xFFE5E9F4)
     val Purple: Color get() = currentAccent.primary
     val PurpleBright: Color get() = if (darkState) currentAccent.bright else currentAccent.primary
     val PurpleDeep: Color get() = currentAccent.deep
@@ -59,7 +59,7 @@ object FChatColors {
     val Muted: Color get() = if (darkState) Color(0xFFAAA5BD) else Color(0xFF5F6782)
     val Faint: Color get() = if (darkState) Color(0xFF777187) else Color(0xFF8B92AB)
     val Green: Color get() = if (darkState) Color(0xFF6FE0B0) else Color(0xFF119A69)
-    val Danger: Color get() = if (darkState) FChatColors.Danger else Color(0xFFD23F5C)
+    val Danger: Color get() = if (darkState) Color(0xFFFF6B8A) else Color(0xFFD23F5C)
     val Border: Color get() = if (darkState) Color.White.copy(alpha = 0.095f) else Color(0xFF12142A).copy(alpha = 0.10f)
     val InputFill: Color get() = if (darkState) Color.White.copy(alpha = 0.06f) else Color(0xFF12142A).copy(alpha = 0.05f)
     val InputFillSoft: Color get() = if (darkState) Color.White.copy(alpha = 0.04f) else Color(0xFF12142A).copy(alpha = 0.035f)
