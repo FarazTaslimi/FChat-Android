@@ -20,8 +20,8 @@ android {
         applicationId = "com.fchat.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7.0"
+        versionCode = 9
+        versionName = "0.7.1"
         buildConfigField("String", "FCHAT_API_BASE_URL", "\"https://fchat-production-dde9e501.up.railway.app/\"")
         buildConfigField("String", "FCHAT_API_KEY", "\"${apiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "FCHAT_API_SOURCE", "\"android\"")

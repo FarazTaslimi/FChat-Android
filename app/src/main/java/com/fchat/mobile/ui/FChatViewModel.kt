@@ -7,6 +7,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
@@ -299,6 +301,21 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             notice = "Preview mode · add your API key to connect your account"
         } else {
             restoreSession()
+            registerConnectivity()
+        }
+    }
+
+    /** Retries the connection as soon as the phone gets internet again. */
+    private val connectivityCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (isPreview || isOffline) retryConnection()
+        }
+    }
+
+    private fun registerConnectivity() {
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+            cm?.registerDefaultNetworkCallback(connectivityCallback)
         }
     }
 
@@ -332,6 +349,18 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             screen = Screen.MAIN
             tab = MainTab.CHATS
             isLoading = false
+            if (lockEnabled) isLocked = true
+        } else if (cache.chats().isNotEmpty()) {
+            // Saved chats exist but the profile was not saved. Open them offline, never the login screen.
+            user = User(id = "offline-user", email = "", displayName = "You", hasPassword = true)
+            chats = cache.chats()
+            contacts = cache.contacts()
+            stories = cache.stories()
+            hasCachedSession = true
+            screen = Screen.MAIN
+            tab = MainTab.CHATS
+            isLoading = false
+            if (lockEnabled) isLocked = true
         } else {
             isLoading = true
         }
@@ -365,9 +394,10 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
                     screen = Screen.EMAIL
                     error = "Your session has expired. Please sign in again."
                 }
-                cachedUser != null -> {
+                cachedUser != null || hasCachedSession -> {
                     // Keep the saved chats on screen. Reconnect in the background.
                     isOffline = true
+                    error = null
                     screen = Screen.MAIN
                     tab = MainTab.CHATS
                     scheduleReconnect()
@@ -410,16 +440,22 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             cache.saveUser(user)
             loadChatsInternal()
             runCatching { loadStoriesInternal() }
+            runCatching { loadFoldersInternal() }
+            runCatching { loadQuickRepliesInternal() }
             isOffline = false
             hasCachedSession = true
+            error = null
             if (cameFromEmail) { screen = Screen.MAIN; tab = MainTab.CHATS }
             connectSocket()
+            startBackgroundService()
+            if (lockEnabled) isLocked = true
+            flushPendingNow()
         } catch (e: Exception) {
             if ((e as? HttpException)?.code() == 401) {
                 logout()
             } else {
                 isOffline = true
-                error = "Still offline. Check your internet connection."
+                if (!hasCachedSession) error = "Still offline. Check your internet connection."
                 scheduleReconnect()
             }
         }
@@ -433,6 +469,8 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun savePending() {
         cache.savePendingSends(pendingSends)
     }
+
+    private fun flushPendingNow() = viewModelScope.launch { runCatching { flushPendingSends() } }
 
     /** Sends messages that were typed while offline. */
     private suspend fun flushPendingSends() {
@@ -571,6 +609,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val response = api.verifyCode(CodeRequest(email, code))
             tokenStore.save(response.token)
             user = response.user
+            cache.saveUser(user)
             code = ""
             emailCodePassword = null
             if (response.user.displayName.isNullOrBlank()) {
@@ -596,6 +635,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         isLoading = true; error = null
         try {
             user = api.setDisplayName(DisplayNameRequest(clean)).user
+            cache.saveUser(user)
             onboardingNameRequired = false
             loadChatsInternal()
             loadStoriesInternal()
@@ -613,6 +653,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         isLoading = true; error = null
         try {
             user = api.createPassword(PasswordRequest(password)).user
+            cache.saveUser(user)
             loadChatsInternal()
             notice = "All FChaT features are now unlocked."
         } catch (e: Exception) { error = readableError(e) }
@@ -685,7 +726,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         typingLabel = null
         FChatService.activeChatId = chat.id
         draftSaveJob?.cancel()
-        draft = ""
+        draft = cache.draft(chat.id)
         scheduledMessages = emptyList()
         chatSearchResults = emptyList()
         chatMembers = emptyList()
@@ -754,7 +795,13 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun backToChats() {
+        val closingChat = selectedChat
+        val closingDraft = draft
         draftSaveJob?.cancel()
+        if (!isPreview && closingChat != null) {
+            cache.saveDraft(closingChat.id, closingDraft)
+            viewModelScope.launch { runCatching { saveDraftFor(closingChat.id, closingDraft) } }
+        }
         draft = ""
         smartReplies = emptyList()
         chatSearchResults = emptyList()
@@ -786,8 +833,9 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val knownIds = messages.mapTo(mutableSetOf()) { it.id }
             messages = (hydrateMessages(page.messages).filterNot { it.id in knownIds } + messages).sortedBy { it.createdAt }
             hasMoreMessages = page.hasMore
+            isOffline = false
         } catch (e: Exception) {
-            error = readableError(e)
+            if (e is IOException) isOffline = true else error = readableError(e)
         } finally {
             isLoadingOlderMessages = false
         }
@@ -859,23 +907,52 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         if (message.body.isBlank()) return@launch
         val clientId = message.clientId ?: UUID.randomUUID().toString()
         try {
-            val response = api.sendMessage(chat.id, MessageSendRequest(message.body, clientId, replyToId = message.replyTo?.id))
-            messages = messages.filterNot { it.clientId == clientId || it.id == message.id } + hydrateMessage(response.message)
+            var bodyText = message.body
+            var payload: com.google.gson.JsonElement? = null
+            if (!isPreview && isChatEncrypted(chat)) {
+                payload = buildEncryptedPayload(chat, message.body)
+                if (payload == null) {
+                    error = "Could not encrypt this message. Ask the contact to open FChaT once, then try again."
+                    return@launch
+                }
+                bodyText = "🔒 Encrypted message"
+            }
+            val response = api.sendMessage(chat.id, MessageSendRequest(bodyText, clientId, replyToId = message.replyTo?.id, e2ee = payload))
+            val sent = hydrateMessage(response.message)
+            messages = messages.filterNot { it.clientId == clientId || it.id == message.id } + sent
             messages = messages.sortedBy { it.createdAt }
             pendingSends = pendingSends.filterNot { it.clientId == clientId }
             savePending()
             rememberMessages()
+            isOffline = false
+            notice = null
             error = null
         } catch (e: Exception) {
-            if (e is IOException) { isOffline = true; notice = "Still offline. Tap the message again to retry." }
+            if (e is IOException) {
+                isOffline = true
+                notice = "Still offline. The message will send when you reconnect."
+                if (pendingSends.none { it.clientId == clientId }) {
+                    pendingSends = pendingSends + PendingSend(chat.id, clientId, message.body, message.replyTo?.id, message.createdAt)
+                    savePending()
+                }
+                scheduleReconnect()
+            }
             else error = readableError(e)
         }
     }
 
     fun refreshChats() = viewModelScope.launch {
         if (isPreview) return@launch
-        isLoading = true
-        try { loadChatsInternal() } catch (e: Exception) { error = readableError(e) }
+        if (chats.isEmpty()) isLoading = true
+        try {
+            loadChatsInternal()
+            flushPendingNow()
+        } catch (e: Exception) {
+            if (e is IOException) {
+                isOffline = true
+                if (chats.isEmpty()) error = "You are offline. Saved chats will show when you reconnect."
+            } else error = readableError(e)
+        }
         finally { isLoading = false }
     }
 
@@ -1633,6 +1710,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             val raw = network.requestRaw("PATCH", "/api/profile", body.toString())
             user = gson.fromJson(raw, UserResponse::class.java).user
+            cache.saveUser(user)
             notice = "Profile updated."
         } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
@@ -1647,6 +1725,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val body = JsonObject().apply { addProperty("username", clean) }
             val raw = network.requestRaw("POST", "/api/auth/username", body.toString())
             user = gson.fromJson(raw, UserResponse::class.java).user
+            cache.saveUser(user)
             notice = "Username updated."
         } catch (e: Exception) { error = readableError(e) }
         finally { isLoading = false }
@@ -1670,6 +1749,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val body = JsonObject().apply { addProperty("mediaId", mediaId) }
             network.requestRaw("POST", "/api/auth/avatar", body.toString())
             user = api.me().user
+            cache.saveUser(user)
             loadChatsInternal()
             notice = "Profile photo updated."
         } catch (e: Exception) { error = e.message ?: "Couldn't update your profile photo." }
@@ -1682,6 +1762,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         try {
             network.requestRaw("DELETE", "/api/auth/avatar")
             user = api.me().user
+            cache.saveUser(user)
             loadChatsInternal()
             notice = "Profile photo removed."
         } catch (e: Exception) { error = e.message ?: "Couldn't remove your profile photo." }
@@ -2049,6 +2130,11 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun refreshAfterReconnect() {
+        runCatching {
+            val fresh = api.me().user
+            user = fresh
+            cache.saveUser(fresh)
+        }
         runCatching { loadChatsInternal() }
         runCatching { flushPendingSends() }
         val open = selectedChat ?: return
@@ -2252,13 +2338,19 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun loadDraftInternal(chatId: String) {
         val response = gson.fromJson(network.requestRaw("GET", "/api/chats/$chatId/draft"), DraftResponse::class.java)
-        if (selectedChat?.id == chatId) draft = response.draft?.body.orEmpty()
+        val server = response.draft?.body.orEmpty()
+        val local = cache.draft(chatId)
+        if (selectedChat?.id == chatId) {
+            draft = if (local.isNotBlank()) local else server
+            if (local.isNotBlank() && local != server) runCatching { saveDraftFor(chatId, local) }
+        }
     }
 
     fun onDraftChange(text: String) {
         draft = text.take(2000)
         sendTypingIndicator()
         if (isPreview) return
+        selectedChat?.let { cache.saveDraft(it.id, draft) }
         draftSaveJob?.cancel()
         draftSaveJob = viewModelScope.launch {
             delay(700L)
@@ -2266,19 +2358,25 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun saveDraftNow() {
-        val chat = selectedChat ?: return
-        if (isPreview) return
-        if (draft.isBlank()) {
-            runCatching { network.requestRaw("DELETE", "/api/chats/${chat.id}/draft") }
+    /** Saves the draft on the phone first, then on the server when the network is there. */
+    private suspend fun saveDraftFor(chatId: String, text: String) {
+        cache.saveDraft(chatId, text)
+        if (text.isBlank()) {
+            runCatching { network.requestRaw("DELETE", "/api/chats/$chatId/draft") }
         } else {
             val body = JsonObject().apply {
-                addProperty("body", draft)
+                addProperty("body", text)
                 val reply = replyingTo?.id
                 if (reply != null) addProperty("replyToId", reply) else add("replyToId", com.google.gson.JsonNull.INSTANCE)
             }
-            network.requestRaw("PUT", "/api/chats/${chat.id}/draft", body.toString())
+            runCatching { network.requestRaw("PUT", "/api/chats/$chatId/draft", body.toString()) }
         }
+    }
+
+    private suspend fun saveDraftNow() {
+        val chat = selectedChat ?: return
+        if (isPreview) return
+        saveDraftFor(chat.id, draft)
     }
 
     private suspend fun loadScheduledInternal(chatId: String) {
@@ -2733,6 +2831,9 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
                 else -> "The server returned an error (${throwable.code()})."
             }
         }
+        if (throwable is java.net.UnknownHostException || throwable is java.net.ConnectException || throwable is java.net.SocketTimeoutException) {
+            return "You are offline. Check your internet connection."
+        }
         return throwable.message?.takeIf { it.isNotBlank() } ?: "Couldn't connect. Check your internet connection and try again."
     }
 
@@ -2743,6 +2844,10 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         voiceLimitJob?.cancel()
         stopMediaPlayback()
         runCatching { callManager?.close() }
+        runCatching {
+            getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(connectivityCallback)
+        }
         socket?.close(1000, "app closed")
         reconnectJob?.cancel()
         super.onCleared()

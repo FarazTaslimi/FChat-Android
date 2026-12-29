@@ -95,6 +95,14 @@ class AppCache(context: Context) {
         prefs.edit().putString("msg_order", order.joinToString(",")).apply()
     }
 
+    /* ---- Drafts kept on the phone so they survive offline and restarts ---- */
+    fun draft(chatId: String): String = prefs.getString("draft_$chatId", "") ?: ""
+
+    fun saveDraft(chatId: String, text: String) {
+        if (text.isBlank()) prefs.edit().remove("draft_$chatId").apply()
+        else prefs.edit().putString("draft_$chatId", text).apply()
+    }
+
     fun pendingSends(): List<PendingSend> = read("pending_sends", object : TypeToken<List<PendingSend>>() {}.type) ?: emptyList()
 
     fun savePendingSends(value: List<PendingSend>) {
@@ -112,6 +120,7 @@ class AppCache(context: Context) {
         val order = (prefs.getString("msg_order", "") ?: "").split(",").filter { it.isNotBlank() }
         order.forEach { editor.remove("msgs_$it") }
         editor.remove("msg_order")
+        prefs.all.keys.filter { it.startsWith("draft_") }.forEach { editor.remove(it) }
         editor.apply()
     }
 
