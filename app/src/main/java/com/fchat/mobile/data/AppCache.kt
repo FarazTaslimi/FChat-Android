@@ -35,6 +35,23 @@ class AppCache(context: Context) {
         get() = prefs.getBoolean("reduce_motion", false)
         set(value) { prefs.edit().putBoolean("reduce_motion", value).apply() }
 
+    /* ---- Privacy (kept after logout) ---- */
+    var hidePreview: Boolean
+        get() = prefs.getBoolean("hide_preview", false)
+        set(value) { prefs.edit().putBoolean("hide_preview", value).apply() }
+
+    var lockPinHash: String?
+        get() = prefs.getString("lock_pin_hash", null)
+        set(value) { prefs.edit().putString("lock_pin_hash", value).apply() }
+
+    val lockEnabled: Boolean
+        get() = !lockPinHash.isNullOrBlank()
+
+    /* ---- Encrypted chats (chat ids) ---- */
+    var e2eeChats: Set<String>
+        get() = prefs.getStringSet("e2ee_chats", emptySet())?.toSet() ?: emptySet()
+        set(value) { prefs.edit().putStringSet("e2ee_chats", value).apply() }
+
     /* ---- Session data ---- */
     fun user(): User? = read("user", object : TypeToken<User>() {}.type)
 

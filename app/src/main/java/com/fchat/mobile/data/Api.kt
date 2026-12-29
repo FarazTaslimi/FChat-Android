@@ -165,6 +165,28 @@ class FChatNetwork(context: Context, private val tokenStore: SessionTokenStore) 
         uploadClient.newCall(builder.build()).execute().use { it.isSuccessful }
     }
 
+    /** Downloads media bytes. Gate headers go only to the FChat API host. */
+    suspend fun downloadBytes(url: String): ByteArray = withContext(Dispatchers.IO) {
+        val resolved = if (url.startsWith("http://") || url.startsWith("https://")) url else BuildConfig.FCHAT_API_BASE_URL.trimEnd('/') + "/" + url.trimStart('/')
+        val target = resolved.toHttpUrl()
+        val apiHost = BuildConfig.FCHAT_API_BASE_URL.toHttpUrl().host
+        val builder = Request.Builder().url(target)
+        tokenStore.token()?.takeIf { it.isNotBlank() }?.let { builder.header("Authorization", "Bearer $it") }
+        if (target.host == apiHost) {
+            if (BuildConfig.FCHAT_API_KEY.isNotBlank()) builder.header("X-API-Key", BuildConfig.FCHAT_API_KEY)
+            builder.header("X-Client-Source", BuildConfig.FCHAT_API_SOURCE)
+        } else {
+            builder.removeHeader("Authorization")
+        }
+        // Only send credentials to the FChat API host.
+        val clean = if (target.host == apiHost) builder.build() else Request.Builder().url(target).build()
+        val bare = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS).readTimeout(2, TimeUnit.MINUTES).build()
+        bare.newCall(clean).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code}).")
+            response.body?.bytes() ?: ByteArray(0)
+        }
+    }
+
     fun openRealtime(listener: WebSocketListener): WebSocket {
         val wsUrl = BuildConfig.FCHAT_API_BASE_URL
             .replace("https://", "wss://")

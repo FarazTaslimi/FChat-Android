@@ -18,7 +18,9 @@ data class MessageSendRequest(
     val clientId: String,
     val kind: String = "text",
     val replyToId: String? = null,
-    val silent: Boolean = false
+    val silent: Boolean = false,
+    val mediaId: String? = null,
+    val e2ee: JsonElement? = null
 )
 
 data class AuthStartResponse(
@@ -391,6 +393,9 @@ data class CallsResponse(val calls: List<CallInfo> = emptyList())
 data class CallInfo(
     val id: String,
     val chatId: String? = null,
+    val creatorId: String? = null,
+    val calleeId: String? = null,
+    val e2ee: Boolean = true,
     val kind: String = "voice",
     val title: String? = null,
     val status: String = "",
@@ -431,5 +436,73 @@ data class AiStatus(
 data class AiAnswer(val answer: String = "")
 
 data class UserResponseLite(val user: User? = null)
+
+/* ---------- Chat extras ---------- */
+
+data class ChatMember(
+    val id: String,
+    val displayName: String? = null,
+    val username: String? = null,
+    val role: String? = null,
+    val avatarUrl: String? = null,
+    val restrictedUntil: Long? = null,
+    val isBot: Boolean = false
+)
+data class MembersResponse(val members: List<ChatMember> = emptyList())
+
+data class JoinRequestItem(val id: String, val userId: String = "", val displayName: String? = null, val username: String? = null, val createdAt: Long? = null)
+data class JoinRequestsResponse(val requests: List<JoinRequestItem> = emptyList())
+
+data class InviteInfo(val code: String = "", val chatId: String? = null, val expiresAt: Long? = null, val maxUses: Int? = null, val uses: Int = 0)
+data class InviteResponse(val invite: InviteInfo? = null)
+
+data class ChatMediaItem(
+    val messageId: String = "",
+    val senderName: String? = null,
+    val body: String? = null,
+    val createdAt: Long? = null,
+    val media: MediaInfo? = null
+)
+data class ChatMediaResponse(val type: String? = null, val items: List<ChatMediaItem> = emptyList())
+
+data class DraftInfo(val body: String = "", val replyToId: String? = null, val updatedAt: Long? = null)
+data class DraftResponse(val draft: DraftInfo? = null)
+
+data class ScheduledInfo(
+    val id: String,
+    val chatId: String? = null,
+    val kind: String = "text",
+    val body: String = "",
+    val scheduledFor: Long = 0L,
+    val createdAt: Long? = null,
+    val sentAt: Long? = null
+)
+data class ScheduledResponse(val scheduled: List<ScheduledInfo> = emptyList())
+
+data class QuickReply(val id: String, val title: String = "", val body: String = "")
+data class QuickRepliesResponse(val quickReplies: List<QuickReply> = emptyList())
+
+data class StickerItem(val id: String = "", val emoji: String? = null, val position: Int = 0, val media: MediaInfo? = null)
+data class StickerPackDetail(
+    val id: String = "",
+    val name: String = "",
+    val title: String = "",
+    val stickers: List<StickerItem> = emptyList()
+)
+data class StickerPackDetailResponse(val pack: StickerPackDetail? = null)
+
+data class E2eeKeyInfo(val id: String = "", val deviceId: String = "", val label: String? = null, val publicKey: String = "")
+data class E2eeKeysResponse(val keys: List<E2eeKeyInfo> = emptyList())
+
+data class AiTextResponse(
+    val translation: String? = null,
+    val summary: String? = null,
+    val text: String? = null,
+    val messageCount: Int? = null
+)
+data class SmartRepliesResponse(val replies: List<String> = emptyList())
+data class TranscribeResponse(val text: String? = null, val lang: String? = null)
+data class SearchResponse(val messages: List<SearchMessage> = emptyList())
+data class FolderChatsResponse(val chats: List<Chat> = emptyList())
 
 data class StickerPacksMineResponse(val packs: List<StickerPackInfo> = emptyList())

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.fchat.mobile.BuildConfig
 import com.fchat.mobile.data.CallInfo
 import com.fchat.mobile.data.Chat
 import com.fchat.mobile.data.Contact
@@ -66,6 +67,14 @@ import kotlin.math.roundToInt
 fun FChatApp(vm: FChatViewModel) {
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientBackdrop()
+        if (vm.isLocked) {
+            LockScreen(vm)
+            return@Box
+        }
+        if (vm.activeCall != null) {
+            CallOverlay(vm)
+            return@Box
+        }
         when (vm.screen) {
             FChatViewModel.Screen.EMAIL -> EmailScreen(vm)
             FChatViewModel.Screen.CODE -> CodeScreen(vm)
@@ -83,6 +92,9 @@ fun FChatApp(vm: FChatViewModel) {
         }
         if (vm.loginPasswordPrompt) EmailCodePasswordDialog(vm)
         if (vm.resetDialogOpen) PasswordResetDialog(vm)
+        if (vm.incomingCall != null) IncomingCallDialog(vm)
+        if (vm.viewerUrl != null) MediaViewerOverlay(vm)
+        if (vm.aiOutputTitle != null) AiOutputDialog(vm)
         AnimatedVisibility(
             visible = vm.error != null || vm.notice != null,
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -331,21 +343,20 @@ private fun ChatsScreen(vm: FChatViewModel) {
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
     var activeFilter by remember { mutableStateOf("All") }
+    var folderTarget by remember { mutableStateOf<Chat?>(null) }
+    LaunchedEffect(Unit) { vm.loadFolders() }
     var showNewMenu by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var createKind by remember { mutableStateOf("group") }
     var createName by remember { mutableStateOf("") }
     var createVisibility by remember { mutableStateOf("private") }
-    val filters = listOf("All", "Unread", "Personal", "Groups", "Channels", "Archived")
     val archivedCount = vm.chats.count { it.archived }
-    val filtered = vm.chats.filter { chat ->
+    val baseChats = if (vm.activeFolderId != null) vm.folderChats else vm.chats
+    val filtered = baseChats.filter { chat ->
         val matchesQuery = query.isBlank() || chat.name.contains(query, true) || (chat.lastMessage ?: "").contains(query, true)
-        val matchesFilter = when (activeFilter) {
-            "Unread" -> chat.unreadCount > 0 && !chat.archived
-            "Personal" -> chat.kind in setOf("direct", "saved", "fchat") && !chat.archived
-            "Groups" -> chat.kind == "group" && !chat.archived
-            "Channels" -> chat.kind == "channel" && !chat.archived
-            "Archived" -> chat.archived
+        val matchesFilter = when {
+            activeFilter == "Archived" -> chat.archived
+            vm.activeFolderId != null -> true
             else -> !chat.archived
         }
         matchesQuery && matchesFilter
@@ -424,10 +435,11 @@ private fun ChatsScreen(vm: FChatViewModel) {
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            filters.forEach { filter ->
-                val label = if (filter == "Archived" && archivedCount > 0) "Archived $archivedCount" else filter
-                FilterChip(label, selected = filter == activeFilter) { activeFilter = filter }
+            FilterChip("All", vm.activeFolderId == null && activeFilter == "All") { activeFilter = "All"; vm.openFolder(null) }
+            vm.folders.forEach { folder ->
+                FilterChip("${folder.icon ?: "📁"} ${folder.name}", vm.activeFolderId == folder.id) { activeFilter = "All"; vm.openFolder(folder) }
             }
+            FilterChip(if (archivedCount > 0) "Archived $archivedCount" else "Archived", activeFilter == "Archived") { activeFilter = "Archived"; vm.openFolder(null) }
         }
 
         if (filtered.isEmpty()) {
@@ -456,11 +468,39 @@ private fun ChatsScreen(vm: FChatViewModel) {
                         onMute = { vm.toggleChatMute(chat) },
                         onArchive = { vm.toggleChatArchive(chat) },
                         onUnread = { vm.markChatUnread(chat) },
+                        onAddToFolder = { folderTarget = chat },
                         onDelete = { vm.deleteChat(chat) }
                     )
                 }
             }
         }
+    }
+
+    folderTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { folderTarget = null },
+            containerColor = FChatColors.Surface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Add to folder", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                    if (vm.folders.isEmpty()) Text("Create a folder in Explore → Organization first.", color = FChatColors.Muted, fontSize = 12.sp)
+                    vm.folders.forEach { folder ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(FChatColors.InputFill)
+                                .clickable { vm.addChatToFolder(folder.id, target.id); folderTarget = null }
+                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(folder.icon ?: "📁", fontSize = 14.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(folder.name, color = FChatColors.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { folderTarget = null }) { Text("Close", color = FChatColors.PurpleBright) } }
+        )
     }
 
     if (showCreateDialog) {
@@ -499,6 +539,7 @@ private fun ChatListItem(
     onMute: () -> Unit,
     onArchive: () -> Unit,
     onUnread: () -> Unit,
+    onAddToFolder: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuOpen by remember(chat.id) { mutableStateOf(false) }
@@ -565,6 +606,7 @@ private fun ChatListItem(
                     DropdownMenuItem(text = { Text(if (chat.archived) "Unarchive" else "Archive", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Archive, null, tint = FChatColors.PurpleBright) }, onClick = { menuOpen = false; onArchive() })
                     if (chat.kind != "fchat" && chat.kind != "saved") {
                         DropdownMenuItem(text = { Text("Mark as unread", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null, tint = FChatColors.PurpleBright) }, onClick = { menuOpen = false; onUnread() })
+                        DropdownMenuItem(text = { Text("Add to folder", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.FolderCopy, null, tint = FChatColors.PurpleBright) }, onClick = { menuOpen = false; onAddToFolder() })
                     }
                     if (chat.kind != "fchat" && chat.kind != "saved") {
                         DropdownMenuItem(text = { Text("Delete chat", color = FChatColors.Danger) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = FChatColors.Danger) }, onClick = { menuOpen = false; confirmDelete = true })
@@ -598,9 +640,14 @@ private fun ConversationScreen(vm: FChatViewModel) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
-    var draft by remember { mutableStateOf("") }
     var showAttachMenu by remember { mutableStateOf(false) }
     var showChatMenu by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showStickers by remember { mutableStateOf(false) }
+    var showQuickReplies by remember { mutableStateOf(false) }
+    var showSchedule by remember { mutableStateOf(false) }
+    var showScheduled by remember { mutableStateOf(false) }
+    var translateMessage by remember { mutableStateOf<Message?>(null) }
     var selectedMessage by remember { mutableStateOf<Message?>(null) }
     var forwardingMessage by remember { mutableStateOf<Message?>(null) }
     var editingMessage by remember { mutableStateOf<Message?>(null) }
@@ -666,6 +713,9 @@ private fun ConversationScreen(vm: FChatViewModel) {
                 )
             }
             }
+            IconButton(onClick = { showSearch = !showSearch; if (!showSearch) vm.searchInChat("") }) {
+                Icon(if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search, "Search in chat", tint = FChatColors.PurpleBright)
+            }
             if (chat.kind != "fchat" && chat.kind != "saved") {
                 IconButton(onClick = { vm.startCall(chat.id, "voice") }) {
                     Icon(Icons.Outlined.Call, "Voice call", tint = FChatColors.PurpleBright)
@@ -679,12 +729,16 @@ private fun ConversationScreen(vm: FChatViewModel) {
                         DropdownMenuItem(text = { Text(if (chat.archived) "Unarchive" else "Archive", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Archive, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; vm.toggleChatArchive(chat) })
                         DropdownMenuItem(text = { Text("Delete chat", color = FChatColors.Danger) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = FChatColors.Danger) }, onClick = { showChatMenu = false; confirmDeleteChat = true })
                     }
+                    DropdownMenuItem(text = { Text("Summarize chat", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; vm.summarizeChat() })
+                    DropdownMenuItem(text = { Text("Scheduled messages", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Schedule, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; showScheduled = true })
+                    DropdownMenuItem(text = { Text("Quick replies", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Bolt, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; showQuickReplies = true })
                     DropdownMenuItem(text = { Text("Refresh", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null, tint = FChatColors.PurpleBright) }, onClick = { showChatMenu = false; vm.openChat(chat) })
                 }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(FChatColors.Border))
         if (vm.isOffline && !vm.isPreview) OfflineBanner(vm)
+        if (showSearch) ChatSearchPanel(vm, onClose = { showSearch = false; vm.searchInChat("") })
 
         if (vm.pinnedMessages.isNotEmpty()) {
             val pinned = vm.pinnedMessages.last()
@@ -748,7 +802,16 @@ private fun ConversationScreen(vm: FChatViewModel) {
                             onReply = { if (!pending) vm.setReplyTarget(message) else vm.retryMessage(message) },
                             onPlay = { vm.playVoiceMessage(message) },
                             onVote = { optionIds -> vm.votePoll(message, optionIds) },
-                            isPlaying = vm.playingMediaMessageId == message.id
+                            isPlaying = vm.playingMediaMessageId == message.id,
+                            playbackPositionMs = if (vm.playingMediaMessageId == message.id) vm.playbackPositionMs else 0,
+                            playbackDurationMs = if (vm.playingMediaMessageId == message.id) vm.playbackDurationMs else (message.media?.durationMs?.toInt() ?: 0),
+                            onSeek = { fraction ->
+                                if (vm.playingMediaMessageId == message.id) vm.seekVoice(fraction)
+                                else { vm.playVoiceMessage(message); vm.seekVoice(fraction) }
+                            },
+                            transcript = vm.transcripts[message.id],
+                            onTranscribe = { vm.transcribeMessage(message) },
+                            onOpenMedia = { url -> vm.openViewer(url) }
                         )
                     }
                 }
@@ -788,6 +851,7 @@ private fun ConversationScreen(vm: FChatViewModel) {
                     Text("Recording voice message · tap the microphone to send", color = Color(0xFFFFA0B2), fontSize = 11.sp)
                 }
             }
+            SmartRepliesRow(vm)
             Row(
                 Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 7.dp)
                     .clip(RoundedCornerShape(26.dp))
@@ -809,18 +873,21 @@ private fun ConversationScreen(vm: FChatViewModel) {
                         DropdownMenuItem(text = { Text("Audio", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Audiotrack, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; audioPicker.launch("audio/*") })
                         DropdownMenuItem(text = { Text("File", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; filePicker.launch("*/*") })
                         DropdownMenuItem(text = { Text("Poll", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Poll, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; showPollDialog = true })
+                        DropdownMenuItem(text = { Text("Stickers", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.EmojiEmotions, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; showStickers = true })
+                        DropdownMenuItem(text = { Text("Quick replies", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Bolt, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; showQuickReplies = true })
+                        DropdownMenuItem(text = { Text("Schedule message", color = FChatColors.Text) }, leadingIcon = { Icon(Icons.Outlined.Schedule, null, tint = FChatColors.PurpleBright) }, onClick = { showAttachMenu = false; showSchedule = true })
                     }
                 }
                 BasicTextField(
-                    value = draft,
-                    onValueChange = { draft = it.take(2000); vm.sendTypingIndicator() },
+                    value = vm.draft,
+                    onValueChange = { vm.onDraftChange(it) },
                     modifier = Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 10.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = FChatColors.Text, fontSize = 14.sp, lineHeight = 19.sp),
                     cursorBrush = SolidColor(FChatColors.PurpleBright),
                     maxLines = 5,
-                    decorationBox = { inner -> Box { if (draft.isEmpty()) Text("Message", color = FChatColors.Faint, fontSize = 14.sp); inner() } }
+                    decorationBox = { inner -> Box { if (vm.draft.isEmpty()) Text("Message", color = FChatColors.Faint, fontSize = 14.sp); inner() } }
                 )
-                if (draft.isBlank()) {
+                if (vm.draft.isBlank()) {
                     IconButton(onClick = {
                         if (vm.isRecordingVoice) vm.stopVoiceRecordingAndSend()
                         else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startVoiceRecording()
@@ -832,7 +899,7 @@ private fun ConversationScreen(vm: FChatViewModel) {
                     Box(
                         Modifier.padding(bottom = 2.dp).size(42.dp).clip(CircleShape)
                             .background(Brush.linearGradient(listOf(FChatColors.PurpleBright, FChatColors.Purple)))
-                            .clickable { vm.sendMessage(draft); draft = "" },
+                            .clickable { vm.sendMessage(vm.draft) },
                         contentAlignment = Alignment.Center
                     ) { Icon(Icons.Outlined.Send, "Send message", tint = Color.White, modifier = Modifier.size(19.dp)) }
                 }
@@ -902,7 +969,10 @@ private fun ConversationScreen(vm: FChatViewModel) {
             onPin = { pin -> vm.pinMessage(msg, pin); selectedMessage = null },
             onEdit = { editingMessage = msg; selectedMessage = null },
             onDelete = { vm.deleteMessage(msg); selectedMessage = null },
-            onClosePoll = { vm.closePoll(msg); selectedMessage = null }
+            onClosePoll = { vm.closePoll(msg); selectedMessage = null },
+            onTranslate = { translateMessage = msg; selectedMessage = null },
+            onTranscribe = { vm.transcribeMessage(msg); selectedMessage = null },
+            onSaveMedia = { msg.media?.url?.let { url -> vm.saveMedia(url, msg.media?.fileName ?: "fchat-${msg.id.take(8)}.jpg") }; selectedMessage = null }
         )
     }
 
@@ -930,6 +1000,34 @@ private fun ConversationScreen(vm: FChatViewModel) {
     }
 
     if (showInfo) ChatInfoSheet(vm, chat, onDismiss = { showInfo = false })
+    if (showStickers) StickerPickerSheet(vm, onDismiss = { showStickers = false })
+    if (showQuickReplies) QuickRepliesSheet(vm, onDismiss = { showQuickReplies = false })
+    if (showSchedule) ScheduleMessageDialog(vm, text = vm.draft, onDismiss = { showSchedule = false })
+    if (showScheduled) ScheduledMessagesDialog(vm, onDismiss = { showScheduled = false })
+    translateMessage?.let { msg ->
+        val languages = listOf("fa" to "Persian", "en" to "English", "ar" to "Arabic", "tr" to "Turkish", "ru" to "Russian", "de" to "German", "fr" to "French", "es" to "Spanish", "zh" to "Chinese")
+        AlertDialog(
+            onDismissRequest = { translateMessage = null },
+            containerColor = FChatColors.Surface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Translate to…", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    languages.forEach { (code, label) ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(13.dp))
+                                .clickable { vm.translateMessage(msg, code); translateMessage = null }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { translateMessage = null }) { Text("Cancel", color = FChatColors.Muted) } }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -952,14 +1050,31 @@ private fun OfflineBanner(vm: FChatViewModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatInfoSheet(vm: FChatViewModel, chat: Chat, onDismiss: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.startCall(chat.id, "video") else vm.startCall(chat.id, "video")
+    }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showAddMember by remember { mutableStateOf(false) }
+    var memberQuery by remember { mutableStateOf("") }
+    LaunchedEffect(chat.id) {
+        if (!vm.isPreview) {
+            vm.refreshChatMembers()
+            vm.loadJoinRequests()
+            vm.loadChatMedia()
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = FChatColors.Surface,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = FChatColors.Faint) }
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Avatar(chat.name, 76.dp, online = chat.kind == "direct" && chat.peer?.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000 } == true, imageUrl = chat.peer?.avatarUrl ?: chat.avatarUrl)
             Spacer(Modifier.height(10.dp))
             Text(chat.name, color = FChatColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -973,6 +1088,13 @@ private fun ChatInfoSheet(vm: FChatViewModel, chat: Chat, onDismiss: () -> Unit)
                 },
                 color = FChatColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)
             )
+            if (chat.kind == "direct") {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                    Icon(if (vm.isChatEncrypted(chat)) Icons.Outlined.Lock else Icons.Outlined.LockOpen, null, tint = if (vm.isChatEncrypted(chat)) FChatColors.Green else FChatColors.Faint, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (vm.isChatEncrypted(chat)) "End-to-end encrypted" else "Encryption is off", color = if (vm.isChatEncrypted(chat)) FChatColors.Green else FChatColors.Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
             Spacer(Modifier.height(18.dp))
             if (chat.kind != "fchat" && chat.kind != "saved") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -987,8 +1109,94 @@ private fun ChatInfoSheet(vm: FChatViewModel, chat: Chat, onDismiss: () -> Unit)
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     InfoAction(Icons.Outlined.Call, "Voice call", Modifier.weight(1f)) { onDismiss(); vm.startCall(chat.id, "voice") }
-                    InfoAction(Icons.Outlined.Videocam, "Video call", Modifier.weight(1f)) { onDismiss(); vm.startCall(chat.id, "video") }
+                    InfoAction(Icons.Outlined.Videocam, "Video call", Modifier.weight(1f)) {
+                        onDismiss()
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vm.startCall(chat.id, "video")
+                        else cameraPermission.launch(Manifest.permission.CAMERA)
+                    }
                     InfoAction(Icons.Outlined.DeleteOutline, "Delete", Modifier.weight(1f), danger = true) { confirmDelete = true }
+                }
+                if (chat.kind == "direct") {
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        InfoAction(if (vm.isChatEncrypted(chat)) Icons.Outlined.Lock else Icons.Outlined.LockOpen, if (vm.isChatEncrypted(chat)) "Encryption on" else "Encrypt chat", Modifier.weight(1f)) { vm.toggleChatEncryption(chat) }
+                    }
+                }
+                if ((chat.kind == "group" || chat.kind == "channel") && chat.isOwner) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        InfoAction(Icons.Outlined.PersonAddAlt1, "Add member", Modifier.weight(1f)) { showAddMember = true }
+                        InfoAction(Icons.Outlined.Link, if (vm.inviteCode == null) "Invite link" else "New link", Modifier.weight(1f)) { vm.createInviteLink() }
+                        InfoAction(Icons.Outlined.Logout, "Leave", Modifier.weight(1f), danger = true) { onDismiss(); vm.leaveChat(chat) }
+                    }
+                    vm.inviteCode?.let { code ->
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(FChatColors.InputFill).clickable {
+                                clipboard.setText(AnnotatedString("https://fchat.app/invite/$code")); vm.showNotice("Invite link copied.")
+                            }.padding(horizontal = 11.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Link, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Invite code: $code · tap to copy", color = FChatColors.Text, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+            if (vm.chatMediaItems.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                SectionLabel("Shared media", modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    vm.chatMediaItems.forEach { item ->
+                        val url = item.media?.url ?: return@forEach
+                        Box(Modifier.size(72.dp).clip(RoundedCornerShape(13.dp)).background(FChatColors.InputFill).clickable { onDismiss(); vm.openViewer(url) }) {
+                            if (item.media?.kind == "photo") FChatImage(url, contentDescription = "Shared media", modifier = Modifier.fillMaxSize())
+                            else Icon(if (item.media?.kind == "video" || item.media?.kind == "video_note") Icons.Outlined.Videocam else Icons.Outlined.AttachFile, null, tint = FChatColors.Lavender, modifier = Modifier.align(Alignment.Center))
+                        }
+                    }
+                }
+            }
+            if ((chat.kind == "group" || chat.kind == "channel") && vm.chatMembers.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                SectionLabel("Members · ${vm.chatMembers.size}", modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
+                vm.chatMembers.take(30).forEach { member ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(member.displayName ?: "Member", 34.dp, imageUrl = member.avatarUrl)
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(member.displayName ?: "Member", color = FChatColors.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(member.username?.let { "@$it · ${member.role ?: "member"}" } ?: (member.role ?: "member"), color = FChatColors.Muted, fontSize = 10.sp)
+                        }
+                        if (chat.isOwner && member.role != "owner" && member.id != vm.user?.id) {
+                            IconButton(onClick = { vm.setChatMemberRole(member.id, if (member.role == "admin") "member" else "admin") }, modifier = Modifier.size(32.dp)) {
+                                Icon(if (member.role == "admin") Icons.Outlined.Star else Icons.Outlined.StarBorder, "Change admin role", tint = FChatColors.PurpleBright, modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(onClick = { vm.removeChatMember(member.id) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Outlined.PersonRemove, "Remove member", tint = FChatColors.Danger, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            if (vm.joinRequests.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                SectionLabel("Join requests", modifier = Modifier.padding(start = 2.dp, bottom = 6.dp))
+                vm.joinRequests.forEach { request ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(request.displayName ?: "User", 34.dp)
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(request.displayName ?: "User", color = FChatColors.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(request.username?.let { "@$it" } ?: "wants to join", color = FChatColors.Muted, fontSize = 10.sp)
+                        }
+                        IconButton(onClick = { vm.decideJoinRequest(request, true) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.CheckCircle, "Approve", tint = FChatColors.Green, modifier = Modifier.size(19.dp))
+                        }
+                        IconButton(onClick = { vm.decideJoinRequest(request, false) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.Close, "Decline", tint = FChatColors.Danger, modifier = Modifier.size(19.dp))
+                        }
+                    }
                 }
             }
             if (confirmDelete) {
@@ -1003,6 +1211,37 @@ private fun ChatInfoSheet(vm: FChatViewModel, chat: Chat, onDismiss: () -> Unit)
                 }
             }
         }
+    }
+    if (showAddMember) {
+        AlertDialog(
+            onDismissRequest = { showAddMember = false },
+            containerColor = FChatColors.Surface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Add member", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    FChatTextField(memberQuery, { memberQuery = it }, "Search @username")
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { vm.searchPeople(memberQuery) }) { Text("Search", color = FChatColors.PurpleBright) }
+                    vm.userSearchResults.take(8).forEach { result ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).clickable { vm.addChatMember(result.id); showAddMember = false }
+                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(result.displayName, 32.dp, imageUrl = result.avatarUrl)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(result.displayName, color = FChatColors.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text(result.username?.let { "@$it" } ?: "", color = FChatColors.Muted, fontSize = 10.sp)
+                            }
+                            Icon(Icons.Outlined.Add, "Add", tint = FChatColors.PurpleBright, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAddMember = false }) { Text("Close", color = FChatColors.Muted) } }
+        )
     }
 }
 
@@ -1037,7 +1276,10 @@ private fun MessageActionSheet(
     onPin: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onClosePoll: () -> Unit
+    onClosePoll: () -> Unit,
+    onTranslate: () -> Unit,
+    onTranscribe: () -> Unit,
+    onSaveMedia: () -> Unit
 ) {
     val pending = message.id.startsWith("local-")
     val alive = message.deletedAt == null && !pending
@@ -1066,6 +1308,9 @@ private fun MessageActionSheet(
             if (alive) SheetAction(Icons.Outlined.Forward, "Forward") { onForward() }
             if (alive) SheetAction(Icons.Outlined.PushPin, if (message.pinnedAt == null) "Pin message" else "Unpin message") { onPin(message.pinnedAt == null) }
             if (alive && isMine && message.kind == "text") SheetAction(Icons.Outlined.Edit, "Edit message") { onEdit() }
+            if (alive && message.body.isNotBlank() && message.poll == null) SheetAction(Icons.Outlined.Translate, "Translate") { onTranslate() }
+            if (alive && message.media != null && message.kind in setOf("voice", "audio", "video_note", "video")) SheetAction(Icons.Outlined.Subtitles, "Convert to text") { onTranscribe() }
+            if (alive && message.media?.url != null && message.kind in setOf("photo", "video", "document", "sticker")) SheetAction(Icons.Outlined.Download, "Save media") { onSaveMedia() }
             if (alive && message.poll != null && !message.poll.closed) SheetAction(Icons.Outlined.DoneAll, "Close poll") { onClosePoll() }
             if (alive && canManage) SheetAction(Icons.Outlined.DeleteOutline, "Delete message", danger = true) { onDelete() }
         }
@@ -1134,7 +1379,13 @@ private fun MessageBubble(
     onReply: () -> Unit,
     onPlay: () -> Unit,
     onVote: (List<String>) -> Unit,
-    isPlaying: Boolean
+    isPlaying: Boolean,
+    playbackPositionMs: Int = 0,
+    playbackDurationMs: Int = 0,
+    onSeek: (Float) -> Unit = {},
+    transcript: String? = null,
+    onTranscribe: () -> Unit = {},
+    onOpenMedia: (String) -> Unit = {}
 ) {
     val density = LocalDensity.current
     val replyThreshold = with(density) { 64.dp.toPx() }
@@ -1208,20 +1459,46 @@ private fun MessageBubble(
                     }
                     when {
                         message.poll != null -> PollMessageContent(message, onVote, textColor = bubbleText, mutedColor = bubbleMuted, chipColor = bubbleSoft, accentColor = bubbleAccent)
+                        message.kind == "sticker" -> {
+                            if (message.media?.url != null && message.media.expired != true) {
+                                FChatImage(
+                                    url = message.media.url,
+                                    contentDescription = "Sticker",
+                                    modifier = Modifier.size(120.dp).clickable { onOpenMedia(message.media.url) },
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                                )
+                            } else Text("Sticker", color = bubbleText, fontSize = 12.sp)
+                        }
                         message.kind == "photo" -> {
                             if (message.media?.url != null && !message.media.expired) {
-                                FChatImage(url = message.media.url, contentDescription = "Shared photo", modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp).clip(RoundedCornerShape(13.dp)))
+                                FChatImage(
+                                    url = message.media.url,
+                                    contentDescription = "Shared photo",
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp).clip(RoundedCornerShape(13.dp)).clickable { onOpenMedia(message.media.url) }
+                                )
                             } else Text(if (message.media?.expired == true) "File expired" else "📷 Photo", color = bubbleText, fontSize = 12.sp)
                             if (message.body.isNotBlank()) Text(message.body, color = bubbleText, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                         }
-                        message.kind == "voice" -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onPlay) {
-                                Icon(if (isPlaying) Icons.Outlined.StopCircle else Icons.Outlined.PlayCircle, if (isPlaying) "Stop voice message" else "Play voice message", tint = bubbleText, modifier = Modifier.size(30.dp))
+                        message.kind == "voice" -> Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = onPlay) {
+                                    Icon(if (isPlaying) Icons.Outlined.StopCircle else Icons.Outlined.PlayCircle, if (isPlaying) "Stop voice message" else "Play voice message", tint = bubbleText, modifier = Modifier.size(30.dp))
+                                }
+                                VoiceWaveform(
+                                    seed = message.id,
+                                    progress = if (isPlaying && playbackDurationMs > 0) playbackPositionMs.toFloat() / playbackDurationMs else 0f,
+                                    active = isPlaying,
+                                    color = bubbleText,
+                                    mutedColor = bubbleText.copy(alpha = 0.35f),
+                                    onSeek = onSeek
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("${((message.media?.durationMs ?: 0L) / 1000L)}s", color = bubbleMuted, fontSize = 9.sp)
                             }
-                            Spacer(Modifier.width(4.dp))
-                            Column {
-                                Text("Voice message", color = bubbleText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Text("${((message.media?.durationMs ?: 0L) / 1000L)} sec", color = bubbleMuted, fontSize = 9.sp)
+                            if (!transcript.isNullOrBlank()) {
+                                Text(transcript, color = bubbleText, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 4.dp))
+                            } else if (message.media?.url != null) {
+                                Text("Convert to text", color = bubbleAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 2.dp, start = 4.dp).clickable { onTranscribe() })
                             }
                         }
                         message.kind == "video" || message.kind == "video_note" -> {
@@ -1589,6 +1866,8 @@ private fun PeopleScreen(vm: FChatViewModel) {
 @Composable
 private fun SettingsScreen(vm: FChatViewModel) {
     var showPasswordDialog by remember { mutableStateOf(false) }
+    var showLockDialog by remember { mutableStateOf(false) }
+    var lockPin by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.uploadAvatar(uri)
@@ -1677,11 +1956,13 @@ private fun SettingsScreen(vm: FChatViewModel) {
         SettingsSection("CHATS & DATA") {
             SettingsRow(Icons.Outlined.FolderCopy, "Chat folders", "Organize your chats") { vm.openFeature("Organization") }
             SettingsRow(Icons.Outlined.Storage, "Data and storage", "Media usage and sticker packs") { vm.openFeature("Media & Stickers") }
+            SettingsRow(Icons.Outlined.Lock, "App lock", if (vm.lockEnabled) "PIN lock is on" else "Protect the app with a 4-digit PIN") { showLockDialog = true }
+            SettingsRow(Icons.Outlined.VisibilityOff, "Hide message preview", if (vm.hidePreview) "Notifications show no text" else "Notifications show message text") { vm.toggleHidePreview(!vm.hidePreview) }
             SettingsRow(Icons.Outlined.NotificationsNone, "Notifications & privacy", "Message and call privacy") { vm.openFeature("Privacy & Encryption") }
         }
         Spacer(Modifier.height(12.dp))
         SettingsSection("MORE") {
-            SettingsRow(Icons.Outlined.HelpOutline, "Help and about", "FChaT ${if (vm.isPreview) "preview" else "0.5.0"} · Android") { vm.showNotice("FChaT 0.5.0 · Native Android · Kotlin + Compose") }
+            SettingsRow(Icons.Outlined.HelpOutline, "Help and about", "FChaT ${if (vm.isPreview) "preview" else BuildConfig.VERSION_NAME} · Android") { vm.showNotice("FChaT ${BuildConfig.VERSION_NAME} · Native Android · Kotlin + Compose") }
         }
         Spacer(Modifier.height(14.dp))
         OutlinedButton(
@@ -1711,6 +1992,34 @@ private fun SettingsScreen(vm: FChatViewModel) {
             },
             confirmButton = { TextButton(onClick = { vm.createPassword(passwordState); showPasswordDialog = false; password = ""; passwordState = "" }) { Text("Create", color = FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold) } },
             dismissButton = { TextButton(onClick = { showPasswordDialog = false; password = "" }) { Text("Cancel", color = FChatColors.Muted) } }
+        )
+    }
+    if (showLockDialog) {
+        AlertDialog(
+            onDismissRequest = { showLockDialog = false; lockPin = "" },
+            containerColor = FChatColors.Surface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text(if (vm.lockEnabled) "Turn off app lock" else "Set app lock", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        if (vm.lockEnabled) "Enter your current PIN to turn off the lock." else "Choose a 4-digit PIN. The app asks for it when you come back.",
+                        color = FChatColors.Muted, fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    FChatTextField(lockPin, { lockPin = it.filter(Char::isDigit).take(4) }, "4-digit PIN", keyboardType = KeyboardType.Number, password = true)
+                    if (vm.error != null) Text(vm.error.orEmpty(), color = FChatColors.Danger, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (vm.lockEnabled) vm.disableLock(lockPin) else vm.setLockPin(lockPin)
+                    if (!vm.lockEnabled) { showLockDialog = false; lockPin = "" }
+                }, enabled = lockPin.length == 4) {
+                    Text(if (vm.lockEnabled) "Turn off" else "Set PIN", color = FChatColors.PurpleBright, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showLockDialog = false; lockPin = ""; vm.clearNotice() }) { Text("Cancel", color = FChatColors.Muted) } }
         )
     }
 }

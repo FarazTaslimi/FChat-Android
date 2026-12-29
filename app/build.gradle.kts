@@ -20,8 +20,8 @@ android {
         applicationId = "com.fchat.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.1"
+        versionCode = 8
+        versionName = "0.7.0"
         buildConfigField("String", "FCHAT_API_BASE_URL", "\"https://fchat-production-dde9e501.up.railway.app/\"")
         buildConfigField("String", "FCHAT_API_KEY", "\"${apiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "FCHAT_API_SOURCE", "\"android\"")
@@ -61,6 +61,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("io.getstream:stream-webrtc-android:1.1.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
