@@ -48,7 +48,7 @@ fun BrandMark(size: Dp) {
 @Composable
 fun Avatar(name: String, size: Dp, online: Boolean = false, imageUrl: String? = null) {
     val palette = listOf(
-        listOf(Color(0xFF9867EA), Color(0xFF453078)),
+        listOf(FChatColors.Purple, Color(0xFF453078)),
         listOf(Color(0xFF4D9AA4), Color(0xFF28545F)),
         listOf(Color(0xFFDB8C7B), Color(0xFF7C435E)),
         listOf(Color(0xFF6489D8), Color(0xFF39477E)),
@@ -81,8 +81,8 @@ fun GlassCard(
 ) {
     Column(
         modifier.clip(RoundedCornerShape(radius))
-            .background(Brush.linearGradient(listOf(Color(0xFF29233F).copy(alpha = 0.72f), Color(0xFF171526).copy(alpha = 0.86f))))
-            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(radius))
+            .background(Brush.linearGradient(listOf(FChatColors.Surface.copy(alpha = 0.86f), FChatColors.SurfaceSoft.copy(alpha = 0.92f))))
+            .border(1.dp, FChatColors.Border, RoundedCornerShape(radius))
             .padding(innerPadding),
         content = content
     )
@@ -113,9 +113,9 @@ fun FChatTextField(
             focusedTextColor = FChatColors.Text,
             unfocusedTextColor = FChatColors.Text,
             focusedBorderColor = FChatColors.PurpleBright.copy(alpha = 0.65f),
-            unfocusedBorderColor = Color.White.copy(alpha = 0.11f),
-            focusedContainerColor = Color.White.copy(alpha = 0.055f),
-            unfocusedContainerColor = Color.White.copy(alpha = 0.045f),
+            unfocusedBorderColor = FChatColors.Border,
+            focusedContainerColor = FChatColors.InputFill,
+            unfocusedContainerColor = FChatColors.InputFill,
             cursorColor = FChatColors.PurpleBright
         )
     )
@@ -143,8 +143,8 @@ fun PrimaryButton(label: String, loading: Boolean, modifier: Modifier = Modifier
 fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.clip(CircleShape)
-            .background(if (selected) Brush.linearGradient(listOf(Color(0xFF8A61EB), Color(0xFF6344BC))) else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.035f))))
-            .border(1.dp, if (selected) Color.White.copy(alpha = 0.19f) else Color.White.copy(alpha = 0.055f), CircleShape)
+            .background(if (selected) Brush.linearGradient(listOf(FChatColors.Purple, FChatColors.PurpleDeep)) else Brush.linearGradient(listOf(FChatColors.InputFill, FChatColors.InputFillSoft)))
+            .border(1.dp, if (selected) FChatColors.Purple.copy(alpha = 0.55f) else FChatColors.Border, CircleShape)
             .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp)
     ) { Text(label, color = if (selected) Color.White else FChatColors.Muted, fontSize = 10.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) }
 }
@@ -163,7 +163,7 @@ fun EmptyState(icon: ImageVector, title: String, subtitle: String) {
         Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 44.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = 0.05f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(FChatColors.InputFill), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = FChatColors.PurpleBright.copy(alpha = 0.8f), modifier = Modifier.size(27.dp))
         }
         Spacer(Modifier.height(14.dp))
@@ -184,7 +184,7 @@ fun GlassDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF211D35),
+        containerColor = FChatColors.Surface,
         shape = RoundedCornerShape(24.dp),
         title = { Text(title, color = FChatColors.Text, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = { Column { content() } },

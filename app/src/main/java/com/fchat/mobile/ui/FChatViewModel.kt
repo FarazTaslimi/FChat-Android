@@ -26,6 +26,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import retrofit2.HttpException
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlin.math.min
 
@@ -34,6 +35,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     enum class MainTab { CHATS, CALLS, EXPLORE, SETTINGS }
 
     private val tokenStore = SessionTokenStore(application)
+    private val cache = AppCache(application)
     private val network = FChatNetwork(application, tokenStore)
     private val api = network.api
     private val gson = Gson()
@@ -43,6 +45,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     private var typingClearJob: Job? = null
     private var lastTypingSentAt = 0L
     private var emailCodePassword: String? = null
+    private var pendingSends: List<PendingSend> = emptyList()
 
     var screen by mutableStateOf(Screen.EMAIL)
         private set
@@ -95,6 +98,14 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
     var isLoading by mutableStateOf(false)
         private set
     var isConnected by mutableStateOf(false)
+        private set
+    var isOffline by mutableStateOf(false)
+        private set
+    var hasCachedSession by mutableStateOf(false)
+        private set
+    var darkTheme by mutableStateOf(true)
+        private set
+    var accentKey by mutableStateOf("purple")
         private set
     var isPreview by mutableStateOf(BuildConfig.FCHAT_API_KEY.isBlank())
         private set
@@ -173,6 +184,10 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     init {
+        darkTheme = cache.isDark
+        accentKey = cache.accent.takeIf { key -> accentOptions.any { it.key == key } } ?: "purple"
+        FChatColors.applyTheme(darkTheme, accentKey)
+        pendingSends = cache.pendingSends()
         if (isPreview) {
             user = User(
                 id = "preview-user", email = "you@example.com", displayName = "FChaT User",
@@ -217,23 +232,140 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissLoginPasswordPrompt() { loginPasswordPrompt = false; error = null }
 
+    /** Loads the account. Saved chats show first, then the app refreshes from the network. */
     private fun restoreSession() = viewModelScope.launch {
         val token = tokenStore.token()
         if (token.isNullOrBlank()) { screen = Screen.EMAIL; return@launch }
-        isLoading = true
-        try {
-            user = api.me().user
-            loadChatsInternal()
-            loadStoriesInternal()
-            connectSocket()
+        val cachedUser = cache.user()
+        if (cachedUser != null) {
+            user = cachedUser
+            chats = cache.chats()
+            contacts = cache.contacts()
+            stories = cache.stories()
+            hasCachedSession = true
             screen = Screen.MAIN
             tab = MainTab.CHATS
+            isLoading = false
+        } else {
+            isLoading = true
+        }
+        try {
+            user = api.me().user
+            cache.saveUser(user)
+            loadChatsInternal()
+            runCatching { loadStoriesInternal() }
+            isOffline = false
+            hasCachedSession = true
+            screen = Screen.MAIN
+            tab = MainTab.CHATS
+            connectSocket()
         } catch (e: Exception) {
+            val code = (e as? HttpException)?.code()
             val gateFailure = isApiGateFailure(e)
-            if (!gateFailure) tokenStore.clear()
-            screen = Screen.EMAIL
-            error = if (gateFailure) "The FChaT app connection is not configured correctly. Check the API key and client settings." else readableError(e)
+            when {
+                gateFailure -> {
+                    screen = Screen.EMAIL
+                    error = "The FChaT app connection is not configured correctly. Check the API key and client settings."
+                }
+                code == 401 -> {
+                    tokenStore.clear()
+                    cache.clearSession()
+                    user = null
+                    hasCachedSession = false
+                    screen = Screen.EMAIL
+                    error = "Your session has expired. Please sign in again."
+                }
+                cachedUser != null -> {
+                    // Keep the saved chats on screen. Reconnect in the background.
+                    isOffline = true
+                    screen = Screen.MAIN
+                    tab = MainTab.CHATS
+                    scheduleReconnect()
+                }
+                else -> {
+                    isOffline = true
+                    screen = Screen.EMAIL
+                    error = "No internet connection. Connect to the internet to load your chats."
+                    scheduleReconnect()
+                }
+            }
         } finally { isLoading = false }
+    }
+
+    /* ---------------------------------------------------------- Theme & offline */
+
+    fun setThemeMode(value: Boolean) {
+        darkTheme = value
+        cache.isDark = value
+        FChatColors.applyTheme(darkTheme, accentKey)
+    }
+
+    fun setAccent(key: String) {
+        if (accentOptions.none { it.key == key }) return
+        accentKey = key
+        cache.accent = key
+        FChatColors.applyTheme(darkTheme, accentKey)
+    }
+
+    /** Tries the network again after the app was offline. */
+    fun retryConnection() = viewModelScope.launch {
+        if (isPreview) return@launch
+        if (tokenStore.token().isNullOrBlank()) return@launch
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectDelayMs = 1_000L
+        val cameFromEmail = screen == Screen.EMAIL && user == null
+        try {
+            user = api.me().user
+            cache.saveUser(user)
+            loadChatsInternal()
+            runCatching { loadStoriesInternal() }
+            isOffline = false
+            hasCachedSession = true
+            if (cameFromEmail) { screen = Screen.MAIN; tab = MainTab.CHATS }
+            connectSocket()
+        } catch (e: Exception) {
+            if ((e as? HttpException)?.code() == 401) {
+                logout()
+            } else {
+                isOffline = true
+                error = "Still offline. Check your internet connection."
+                scheduleReconnect()
+            }
+        }
+    }
+
+    private fun rememberMessages() {
+        val chatId = selectedChat?.id ?: return
+        cache.saveMessages(chatId, messages)
+    }
+
+    private fun savePending() {
+        cache.savePendingSends(pendingSends)
+    }
+
+    /** Sends messages that were typed while offline. */
+    private suspend fun flushPendingSends() {
+        if (pendingSends.isEmpty()) return
+        val left = mutableListOf<PendingSend>()
+        for (item in pendingSends) {
+            try {
+                val response = api.sendMessage(item.chatId, MessageSendRequest(item.body, item.clientId, replyToId = item.replyToId))
+                if (selectedChat?.id == item.chatId) {
+                    messages = (messages.filterNot { it.clientId == item.clientId || it.id == "local-${item.clientId}" } + response.message).sortedBy { it.createdAt }
+                }
+                cache.saveMessages(item.chatId, cache.messages(item.chatId).filterNot { it.clientId == item.clientId || it.id == "local-${item.clientId}" } + response.message)
+            } catch (e: Exception) {
+                left.add(item)
+                if (e is IOException) break
+            }
+        }
+        pendingSends = left
+        savePending()
+        if (left.isEmpty()) {
+            rememberMessages()
+            runCatching { loadChatsInternal() }
+        }
     }
 
     fun startLogin() = viewModelScope.launch {
@@ -419,6 +551,10 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         socket?.close(1000, "logout")
         socket = null
         tokenStore.clear()
+        cache.clearSession()
+        pendingSends = emptyList()
+        isOffline = false
+        hasCachedSession = false
         user = null; chats = emptyList(); messages = emptyList(); contacts = emptyList(); replyingTo = null
         notice = null; error = null; screen = Screen.EMAIL; tab = MainTab.CHATS
         email = ""; code = ""; emailCodeRequested = false; emailCodePassword = null; loginPasswordPrompt = false
@@ -450,16 +586,37 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             messages = previewMessages(chat.id)
             return@launch
         }
-        isLoading = true
+        // Show saved messages at once so the chat opens offline too.
+        val saved = cache.messages(chat.id)
+        messages = saved
+        if (saved.isNotEmpty()) {
+            isLoading = false
+            hasMoreMessages = true
+        } else {
+            isLoading = true
+        }
         try {
             val page = api.getMessages(chat.id, 50)
             selectedChat = page.chat ?: chat
             isPeerOnline = selectedChat?.peer?.lastSeenAt?.let { System.currentTimeMillis() - it < 120_000L } == true
-            messages = page.messages.sortedBy { it.createdAt }
+            val locals = messages.filter { it.id.startsWith("local-") }
+            val serverIds = page.messages.mapTo(mutableSetOf()) { it.id }
+            messages = (page.messages + locals.filterNot { it.id.removePrefix("local-") in serverIds }).sortedBy { it.createdAt }
             hasMoreMessages = page.hasMore
+            isOffline = false
+            rememberMessages()
             runCatching { api.markRead(chat.id) }
             loadPinnedInternal(chat.id)
-        } catch (e: Exception) { error = readableError(e) }
+        } catch (e: Exception) {
+            if (e is IOException && saved.isNotEmpty()) {
+                isOffline = true
+            } else if (e is IOException) {
+                isOffline = true
+                error = "You are offline. Messages will load when the connection returns."
+            } else {
+                error = readableError(e)
+            }
+        }
         finally { isLoading = false }
     }
 
@@ -517,20 +674,35 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             replyTo = replyingTo?.let { ReplyPreview(it.id, it.senderName, it.body, it.kind, it.deletedAt != null) }
         )
         messages = messages + localMessage
+        val replyId = replyingTo?.id
         if (isPreview) return@launch
         if (user?.hasPassword != true) {
             messages = messages.filterNot { it.id == localMessage.id }
             error = "Create a password in Settings to send messages."
             return@launch
         }
+        replyingTo = null
+        rememberMessages()
         try {
-            val response = api.sendMessage(chat.id, MessageSendRequest(clean, localId, replyToId = replyingTo?.id, silent = silent))
+            val response = api.sendMessage(chat.id, MessageSendRequest(clean, localId, replyToId = replyId, silent = silent))
             messages = messages.filterNot { it.clientId == localId || it.id == localMessage.id } + response.message
             messages = messages.sortedBy { it.createdAt }
-            replyingTo = null
+            isOffline = false
+            rememberMessages()
             runCatching { loadChatsInternal() }
         } catch (e: Exception) {
-            error = readableError(e)
+            if (e is IOException) {
+                // Keep the message on screen and send it when the network returns.
+                isOffline = true
+                pendingSends = pendingSends.filterNot { it.clientId == localId } + PendingSend(chat.id, localId, clean, replyId, localMessage.createdAt)
+                savePending()
+                notice = "You are offline. The message will send when you reconnect."
+                scheduleReconnect()
+            } else {
+                messages = messages.filterNot { it.id == localMessage.id }
+                rememberMessages()
+                error = readableError(e)
+            }
         }
     }
 
@@ -542,8 +714,14 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             val response = api.sendMessage(chat.id, MessageSendRequest(message.body, clientId, replyToId = message.replyTo?.id))
             messages = messages.filterNot { it.clientId == clientId || it.id == message.id } + response.message
             messages = messages.sortedBy { it.createdAt }
+            pendingSends = pendingSends.filterNot { it.clientId == clientId }
+            savePending()
+            rememberMessages()
             error = null
-        } catch (e: Exception) { error = readableError(e) }
+        } catch (e: Exception) {
+            if (e is IOException) { isOffline = true; notice = "Still offline. Tap the message again to retry." }
+            else error = readableError(e)
+        }
     }
 
     fun refreshChats() = viewModelScope.launch {
@@ -555,13 +733,18 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun loadChatsInternal() {
         chats = api.getChats().chats
+        cache.saveChats(chats)
+        isOffline = false
     }
 
     private fun loadContacts() = viewModelScope.launch {
         if (isPreview) return@launch
-        isLoading = true
-        try { contacts = api.getContacts().contacts }
-        catch (e: Exception) { error = readableError(e) }
+        isLoading = contacts.isEmpty()
+        try {
+            contacts = api.getContacts().contacts
+            cache.saveContacts(contacts)
+        }
+        catch (e: Exception) { if (e !is IOException) error = readableError(e) }
         finally { isLoading = false }
     }
 
@@ -1022,6 +1205,7 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         if (user?.hasPassword != true) return
         val raw = network.requestRaw("GET", "/api/stories")
         stories = gson.fromJson(raw, StoriesResponse::class.java).stories
+        cache.saveStories(stories)
     }
 
     fun openStory(story: Story) = viewModelScope.launch {
@@ -1653,10 +1837,11 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 isConnected = false
                 if (code == 4001) viewModelScope.launch { logout() }
-                else scheduleReconnect()
+                else { if (code != 1000) isOffline = true; scheduleReconnect() }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isConnected = false
+                if (user != null) isOffline = true
                 scheduleReconnect()
             }
         })
@@ -1666,19 +1851,26 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isPreview || tokenStore.token().isNullOrBlank() || reconnectJob?.isActive == true) return
         reconnectJob = viewModelScope.launch {
             delay(reconnectDelayMs)
+            reconnectJob = null
             reconnectDelayMs = min(reconnectDelayMs * 2, 30_000L)
-            connectSocket()
+            // Without saved data the app may still be on the login screen. Try the saved session again.
+            if (user == null && screen == Screen.EMAIL) restoreSession() else connectSocket()
         }
     }
 
     private suspend fun refreshAfterReconnect() {
         runCatching { loadChatsInternal() }
+        runCatching { flushPendingSends() }
         val open = selectedChat ?: return
         runCatching {
             val page = api.getMessages(open.id, 50)
             selectedChat = page.chat ?: open
-            messages = page.messages.sortedBy { it.createdAt }
+            val locals = messages.filter { it.id.startsWith("local-") }
+            val serverIds = page.messages.mapTo(mutableSetOf()) { it.id }
+            messages = (page.messages + locals.filterNot { it.id.removePrefix("local-") in serverIds }).sortedBy { it.createdAt }
             hasMoreMessages = page.hasMore
+            isOffline = false
+            rememberMessages()
         }
     }
 
@@ -1690,19 +1882,30 @@ class FChatViewModel(application: Application) : AndroidViewModel(application) {
                     val incoming = gson.fromJson(json.getAsJsonObject("message"), Message::class.java)
                     if (selectedChat?.id == incoming.chatId && messages.none { it.id == incoming.id }) {
                         messages = (messages.filterNot { it.clientId != null && it.clientId == incoming.clientId } + incoming).sortedBy { it.createdAt }
+                        rememberMessages()
                         viewModelScope.launch { runCatching { api.markRead(incoming.chatId) } }
+                    } else {
+                        cache.saveMessages(incoming.chatId, cache.messages(incoming.chatId).filterNot { it.id == incoming.id } + incoming)
                     }
                     viewModelScope.launch { runCatching { loadChatsInternal() } }
                 }
                 "message.updated" -> {
                     val updated = gson.fromJson(json.getAsJsonObject("message"), Message::class.java)
-                    if (selectedChat?.id == updated.chatId) messages = messages.map { if (it.id == updated.id) updated else it }
+                    if (selectedChat?.id == updated.chatId) { messages = messages.map { if (it.id == updated.id) updated else it }; rememberMessages() }
+                    else cache.saveMessages(updated.chatId, cache.messages(updated.chatId).map { if (it.id == updated.id) updated else it })
                 }
                 "message.deleted" -> {
                     val chatId = json.get("chatId")?.asString
                     val messageId = json.get("messageId")?.asString
-                    if (selectedChat?.id == chatId) messages = messages.map {
-                        if (it.id == messageId) it.copy(body = "", deletedAt = System.currentTimeMillis(), media = null) else it
+                    if (selectedChat?.id == chatId) {
+                        messages = messages.map {
+                            if (it.id == messageId) it.copy(body = "", deletedAt = System.currentTimeMillis(), media = null) else it
+                        }
+                        rememberMessages()
+                    } else if (chatId != null && messageId != null) {
+                        cache.saveMessages(chatId, cache.messages(chatId).map {
+                            if (it.id == messageId) it.copy(body = "", deletedAt = System.currentTimeMillis(), media = null) else it
+                        })
                     }
                 }
                 "chat.refresh" -> viewModelScope.launch { refreshAfterReconnect() }

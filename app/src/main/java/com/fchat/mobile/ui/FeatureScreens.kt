@@ -109,7 +109,7 @@ fun ExploreScreen(vm: FChatViewModel) {
                     BasicTextField(
                         value = discoverQuery,
                         onValueChange = { discoverQuery = it },
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.05f)).padding(horizontal = 12.dp, vertical = 11.dp),
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(FChatColors.InputFill).padding(horizontal = 12.dp, vertical = 11.dp),
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall.copy(color = FChatColors.Text, fontSize = 12.sp),
                         cursorBrush = SolidColor(FChatColors.PurpleBright),
@@ -157,12 +157,12 @@ fun ExploreScreen(vm: FChatViewModel) {
         items(featureEntries, key = { it.first }) { entry ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0xFF25213A).copy(alpha = 0.90f), Color(0xFF181627).copy(alpha = 0.94f))))
-                    .border(1.dp, Color.White.copy(alpha = 0.065f), RoundedCornerShape(19.dp))
+                    .background(Brush.horizontalGradient(listOf(FChatColors.SurfaceSoft.copy(alpha = 0.94f), FChatColors.Surface.copy(alpha = 0.96f))))
+                    .border(1.dp, FChatColors.Border, RoundedCornerShape(19.dp))
                     .clickable { vm.openFeature(entry.first) }.padding(horizontal = 13.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(Color(0xFF8A62E6).copy(alpha = 0.38f), Color(0xFF36245D).copy(alpha = 0.55f)))), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(FChatColors.Purple.copy(alpha = 0.38f), FChatColors.PurpleDeep.copy(alpha = 0.55f)))), contentAlignment = Alignment.Center) {
                     Icon(featureIcon(entry.first), null, tint = FChatColors.Lavender, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(12.dp))
@@ -248,9 +248,9 @@ private fun SmallField(value: String, onValueChange: (String) -> Unit, label: St
             focusedTextColor = FChatColors.Text,
             unfocusedTextColor = FChatColors.Text,
             focusedBorderColor = FChatColors.PurpleBright,
-            unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
-            focusedContainerColor = Color.White.copy(alpha = 0.045f),
-            unfocusedContainerColor = Color.White.copy(alpha = 0.035f),
+            unfocusedBorderColor = FChatColors.Border,
+            focusedContainerColor = FChatColors.InputFill,
+            unfocusedContainerColor = FChatColors.InputFillSoft,
             cursorColor = FChatColors.PurpleBright
         )
     )
@@ -270,7 +270,7 @@ private fun SmallButton(label: String, modifier: Modifier = Modifier, enabled: B
 
 @Composable
 private fun MiniRow(icon: ImageVector, title: String, subtitle: String, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = 0.04f)).padding(horizontal = 11.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(FChatColors.InputFill).padding(horizontal = 11.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(FChatColors.Purple.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = FChatColors.PurpleBright, modifier = Modifier.size(17.dp))
         }
@@ -339,7 +339,7 @@ private fun AccountSecurityModule(vm: FChatViewModel) {
                         append(" · started ${timestampLabel(session.createdAt)}")
                     }) {
                         if (!session.current) TextButton(onClick = { vm.revokeSession(session.id) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-                            Text("Revoke", color = Color(0xFFFF9DAE), fontSize = 11.sp)
+                            Text("Revoke", color = FChatColors.Danger, fontSize = 11.sp)
                         } else Text("Active", color = FChatColors.Green, fontSize = 10.sp)
                     }
                     Spacer(Modifier.height(5.dp))
@@ -492,7 +492,7 @@ private fun MediaModule(vm: FChatViewModel) {
                     Text(if (vm.isPreview) "Connect your account to see storage usage." else "Storage data is not available.", color = FChatColors.Faint, fontSize = 11.sp)
                 } else {
                     val ratio = if (usage.quotaBytes > 0) (usage.usedBytes.toFloat() / usage.quotaBytes).coerceIn(0f, 1f) else 0f
-                    LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = FChatColors.PurpleBright, trackColor = Color.White.copy(alpha = 0.08f))
+                    LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape), color = FChatColors.PurpleBright, trackColor = FChatColors.SurfaceSoft)
                     Spacer(Modifier.height(8.dp))
                     Text("${formatBytes(usage.usedBytes)} of ${formatBytes(usage.quotaBytes)} used", color = FChatColors.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Text("Today: ${formatBytes(usage.dailyUsedBytes)} of ${formatBytes(usage.dailyLimitBytes)} · Files expire after ${usage.mediaTtlDays} days", color = FChatColors.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
@@ -541,7 +541,7 @@ private fun OrganizationModule(vm: FChatViewModel) {
         items(vm.folders, key = { "folder-${it.id}" }) { folder ->
             MiniRow(Icons.Outlined.Folder, "${folder.icon ?: "📁"} ${folder.name}", "Folder") {
                 IconButton(onClick = { vm.deleteFolder(folder) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, "Delete folder", tint = Color(0xFFFF9DAE), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.DeleteOutline, "Delete folder", tint = FChatColors.Danger, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -568,7 +568,7 @@ private fun StoriesModule(vm: FChatViewModel) {
         }
         items(vm.stories, key = { "story-${it.id}" }) { story ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(Color.White.copy(alpha = 0.045f)).clickable { vm.openStory(story) }.padding(10.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(FChatColors.InputFill).clickable { vm.openStory(story) }.padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Avatar(story.displayName ?: "Story", 42.dp, imageUrl = story.avatarUrl)
@@ -579,7 +579,7 @@ private fun StoriesModule(vm: FChatViewModel) {
                 }
                 if (story.mine) {
                     IconButton(onClick = { vm.deleteStory(story) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, "Delete story", tint = Color(0xFFFF9DAE), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.DeleteOutline, "Delete story", tint = FChatColors.Danger, modifier = Modifier.size(18.dp))
                     }
                 } else if (!story.viewed) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(FChatColors.PurpleBright))
@@ -628,7 +628,7 @@ private fun SocialModule(vm: FChatViewModel) {
     selectedPost?.let { post ->
         AlertDialog(
             onDismissRequest = { selectedPost = null; comment = "" },
-            containerColor = Color(0xFF211D35),
+            containerColor = FChatColors.Surface,
             shape = RoundedCornerShape(24.dp),
             title = { Text("Comments", color = FChatColors.Text, fontWeight = FontWeight.Bold) },
             text = {
@@ -650,7 +650,7 @@ private fun SocialModule(vm: FChatViewModel) {
 
 @Composable
 private fun SocialPostCard(post: SocialPost, onLike: () -> Unit, onComment: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(Color(0xFF201C32)).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(19.dp)).padding(13.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(FChatColors.Surface).border(1.dp, FChatColors.Border, RoundedCornerShape(19.dp)).padding(13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(post.authorName ?: "F", 36.dp, imageUrl = post.authorAvatarUrl)
             Spacer(Modifier.width(9.dp))
@@ -770,7 +770,7 @@ private fun NotesTab(vm: FChatViewModel) {
                         Icon(if (note.pinned) Icons.Outlined.PushPin else Icons.Outlined.PushPin, "Pin note", tint = if (note.pinned) FChatColors.PurpleBright else FChatColors.Faint, modifier = Modifier.size(16.dp))
                     }
                     IconButton(onClick = { vm.deleteNote(note) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, "Delete note", tint = Color(0xFFFF9DAE), modifier = Modifier.size(17.dp))
+                        Icon(Icons.Outlined.DeleteOutline, "Delete note", tint = FChatColors.Danger, modifier = Modifier.size(17.dp))
                     }
                 }
                 if (note.body.isNotBlank()) Text(note.body, color = FChatColors.Muted, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
@@ -807,7 +807,7 @@ private fun TaskListCard(vm: FChatViewModel, list: TaskList) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(list.title.ifBlank { "List" }, color = FChatColors.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             IconButton(onClick = { vm.deleteTaskList(list) }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.DeleteOutline, "Delete list", tint = Color(0xFFFF9DAE), modifier = Modifier.size(17.dp))
+                Icon(Icons.Outlined.DeleteOutline, "Delete list", tint = FChatColors.Danger, modifier = Modifier.size(17.dp))
             }
         }
         list.items.forEach { item ->
@@ -858,7 +858,7 @@ private fun EventsTab(vm: FChatViewModel) {
                         if (event.going > 0 || event.maybe > 0) Text("${event.going} going · ${event.maybe} maybe", color = FChatColors.Faint, fontSize = 9.sp)
                     }
                     IconButton(onClick = { vm.deleteEvent(event) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, "Delete event", tint = Color(0xFFFF9DAE), modifier = Modifier.size(17.dp))
+                        Icon(Icons.Outlined.DeleteOutline, "Delete event", tint = FChatColors.Danger, modifier = Modifier.size(17.dp))
                     }
                 }
             }
@@ -889,7 +889,7 @@ private fun BusinessModule(vm: FChatViewModel) {
         items(vm.autoReplies, key = { "reply-${it.id}" }) { item ->
             MiniRow(Icons.Outlined.Bolt, item.keyword, item.reply) {
                 IconButton(onClick = { vm.deleteAutoReply(item) }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, "Delete reply", tint = Color(0xFFFF9DAE), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Outlined.DeleteOutline, "Delete reply", tint = FChatColors.Danger, modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -906,7 +906,7 @@ private fun BusinessModule(vm: FChatViewModel) {
         items(vm.businessLabels, key = { "label-${it.id}" }) { item ->
             MiniRow(Icons.Outlined.Label, item.name, item.color ?: "Label") {
                 IconButton(onClick = { vm.deleteBusinessLabel(item) }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, "Delete label", tint = Color(0xFFFF9DAE), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Outlined.DeleteOutline, "Delete label", tint = FChatColors.Danger, modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -939,7 +939,7 @@ private fun BotsModule(vm: FChatViewModel) {
         items(vm.bots, key = { "bot-${it.id}" }) { bot ->
             MiniRow(Icons.Outlined.SmartToy, bot.name, listOfNotNull("@${bot.username}", bot.description.takeIf { it.isNotBlank() }).joinToString(" · ")) {
                 IconButton(onClick = { vm.deleteBot(bot) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, "Delete bot", tint = Color(0xFFFF9DAE), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.DeleteOutline, "Delete bot", tint = FChatColors.Danger, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -985,7 +985,7 @@ private fun AiModule(vm: FChatViewModel) {
             }
             items(vm.aiTurns) { turn ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                    Box(Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)).background(Brush.linearGradient(listOf(Color(0xFF7650D5), Color(0xFF4F399F)))).padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Box(Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)).background(Brush.linearGradient(listOf(FChatColors.BubbleOutStart, FChatColors.BubbleOutEnd))).padding(horizontal = 12.dp, vertical = 9.dp)) {
                         Text(turn.question, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
                     }
                 }
@@ -994,7 +994,7 @@ private fun AiModule(vm: FChatViewModel) {
                         Icon(Icons.Outlined.AutoAwesome, null, tint = FChatColors.Lavender, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)).background(Color(0xFF25213A)).padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)).background(FChatColors.SurfaceSoft).padding(horizontal = 12.dp, vertical = 9.dp)) {
                         Text(turn.answer, color = FChatColors.Text, fontSize = 13.sp, lineHeight = 19.sp)
                     }
                 }
@@ -1011,7 +1011,7 @@ private fun AiModule(vm: FChatViewModel) {
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)
-                .clip(RoundedCornerShape(24.dp)).background(Color(0xFF211B39)).border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(24.dp)).background(FChatColors.SurfaceSoft).border(1.dp, FChatColors.Border, RoundedCornerShape(24.dp))
                 .padding(start = 14.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1024,7 +1024,7 @@ private fun AiModule(vm: FChatViewModel) {
                 decorationBox = { inner -> Box { if (prompt.isEmpty()) Text("Ask anything…", color = FChatColors.Faint, fontSize = 13.sp); inner() } }
             )
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(if (prompt.isBlank() || vm.aiBusy) Color.White.copy(alpha = 0.08f) else FChatColors.Purple)
+                Modifier.size(40.dp).clip(CircleShape).background(if (prompt.isBlank() || vm.aiBusy) FChatColors.InputFill else FChatColors.Purple)
                     .clickable(enabled = prompt.isNotBlank() && !vm.aiBusy) { vm.askAi(prompt); prompt = "" },
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Outlined.Send, "Send prompt", tint = Color.White, modifier = Modifier.size(18.dp)) }
@@ -1094,7 +1094,7 @@ private fun switchColors() = SwitchDefaults.colors(
     checkedThumbColor = Color.White,
     checkedTrackColor = FChatColors.Purple,
     uncheckedThumbColor = FChatColors.Muted,
-    uncheckedTrackColor = Color.White.copy(alpha = 0.10f)
+    uncheckedTrackColor = FChatColors.SurfaceSoft
 )
 
 @Composable

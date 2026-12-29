@@ -46,7 +46,7 @@ fun StoriesTray(vm: FChatViewModel) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(60.dp).clickable { picker.launch("*/*") }) {
                 Box(
                     Modifier.size(56.dp).clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(Color(0xFF9867EA), Color(0xFF39265F))))
+                        .background(Brush.linearGradient(listOf(FChatColors.Purple, Color(0xFF39265F))))
                         .border(1.dp, FChatColors.PurpleBright.copy(alpha = 0.75f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Outlined.Add, "Add story", tint = Color.White, modifier = Modifier.size(25.dp)) }
@@ -57,7 +57,7 @@ fun StoriesTray(vm: FChatViewModel) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(60.dp).clickable { vm.openStory(story) }) {
                     Box(
                         Modifier.size(56.dp).clip(CircleShape)
-                            .background(Color(0xFF29223F))
+                            .background(FChatColors.SurfaceSoft)
                             .border(2.dp, if (story.viewed) Color.White.copy(alpha = 0.18f) else FChatColors.PurpleBright, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -82,7 +82,7 @@ fun StoryViewerDialog(story: Story, onDismiss: () -> Unit, onReact: (String) -> 
     val itemUrl = story.items.firstOrNull()?.media?.url
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF171426),
+        containerColor = FChatColors.Surface,
         shape = RoundedCornerShape(26.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
