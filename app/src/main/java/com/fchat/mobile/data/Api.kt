@@ -12,7 +12,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Error from the FChat API. [code] is the machine code when the server sent one. */
-class FcException(val code: String?, val serverMessage: String) : Exception(serverMessage)
+class FcException(val code: String?, val serverMessage: String, val retryAfter: Int? = null) : Exception(serverMessage)
 
 data class AuthStartResult(
     val deliveredTo: String,
@@ -74,6 +74,7 @@ object FcApi {
                     throw FcException(
                         code = json.optStringOrNull("code"),
                         serverMessage = json.optStringOrNull("error") ?: "HTTP ${response.code}",
+                        retryAfter = if (json.has("retryAfter")) json.optInt("retryAfter") else null,
                     )
                 }
                 return json
@@ -126,8 +127,7 @@ object FcApi {
 
     suspend fun setDisplayName(token: String, displayName: String): FcUser = withContext(Dispatchers.IO) {
         val json = execute(
-            "POST",
-            "/api/auth/display-name",
+            "POST", "/api/auth/display-name",
             JSONObject().put("displayName", displayName),
             token,
         )

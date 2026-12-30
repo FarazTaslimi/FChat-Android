@@ -103,7 +103,6 @@ fun FChatLoginApp() {
     val scope = rememberCoroutineScope()
 
     var step by remember { mutableStateOf(if (prefs.token.isNullOrBlank()) Step.Email else Step.Loading) }
-    var signupMode by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf(prefs.email ?: "") }
     var password by remember { mutableStateOf("") }
     var passwordNeeded by remember { mutableStateOf(false) }
@@ -126,13 +125,21 @@ fun FChatLoginApp() {
             passwordNeeded = true
             t.wrongPassword
         }
+        "code_cooldown" -> t.waitSeconds.replace("%d", (e.retryAfter ?: 60).toString())
+        "too_many_codes" -> t.tooManyCodes
+        "email_send_failed" -> t.emailFailed
         "rate_limited" -> t.rateLimited
         "network" -> t.networkError
         "api_key_required", "client_not_allowed", "api_not_configured" -> t.keyError
-        else -> if (e.serverMessage == "The code is not correct.") {
-            t.wrongCode
-        } else {
-            e.serverMessage.ifBlank { t.genericError }
+        else -> when (e.serverMessage) {
+            "The code is not correct." -> t.wrongCode
+            "Too many attempts. Request a new code." -> t.tooManyAttempts
+            "This code is invalid or expired. Request a new one." -> t.codeExpired
+            "An account with this email already exists.",
+            "No account with this email.",
+            "You are already logged in.",
+            "We could not send the code email. Please try again.", -> t.genericError
+            else -> e.serverMessage.ifBlank { t.genericError }
         }
     }
 
@@ -279,7 +286,6 @@ fun FChatLoginApp() {
             code = ""
             prefs.clearSession()
             step = Step.Email
-            signupMode = false
             busy = false
         }
     }
@@ -396,7 +402,7 @@ fun FChatLoginApp() {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 StepContent(
-                                    step, signupMode, email, password, passwordNeeded, code, delivery,
+                                    step, email, password, passwordNeeded, code, delivery,
                                     name, userEmail, userName, busy, error, cooldown, t, palette, s,
                                     onEmailChange = { email = it; if (error != null) error = null },
                                     onPasswordChange = { password = it; if (error != null) error = null },
@@ -416,12 +422,6 @@ fun FChatLoginApp() {
                                         passwordNeeded = false
                                         password = ""
                                         code = ""
-                                    },
-                                    onToggleSignup = {
-                                        signupMode = !signupMode
-                                        error = null
-                                        passwordNeeded = false
-                                        password = ""
                                     },
                                     onSignOut = { signOut() },
                                 )
@@ -450,7 +450,7 @@ fun FChatLoginApp() {
                             HeroSection(t, palette, heroScale)
                             Spacer(Modifier.height((30f * s).dp))
                             StepContent(
-                                step, signupMode, email, password, passwordNeeded, code, delivery,
+                                step, email, password, passwordNeeded, code, delivery,
                                 name, userEmail, userName, busy, error, cooldown, t, palette, s,
                                 onEmailChange = { email = it; if (error != null) error = null },
                                 onPasswordChange = { password = it; if (error != null) error = null },
@@ -470,12 +470,6 @@ fun FChatLoginApp() {
                                     passwordNeeded = false
                                     password = ""
                                     code = ""
-                                },
-                                onToggleSignup = {
-                                    signupMode = !signupMode
-                                    error = null
-                                    passwordNeeded = false
-                                    password = ""
                                 },
                                 onSignOut = { signOut() },
                             )
@@ -570,7 +564,6 @@ private fun FooterSection(t: Strings, palette: Palette, s: Float) {
 @Composable
 private fun StepContent(
     step: Step,
-    signupMode: Boolean,
     email: String,
     password: String,
     passwordNeeded: Boolean,
@@ -595,7 +588,6 @@ private fun StepContent(
     onResend: () -> Unit,
     onSendToEmail: () -> Unit,
     onBackToEmail: () -> Unit,
-    onToggleSignup: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     Column(
@@ -612,7 +604,7 @@ private fun StepContent(
 
             Step.Email -> {
                 Text(
-                    text = if (signupMode) t.createTitle else t.welcomeBack,
+                    text = t.welcomeBack,
                     color = palette.text,
                     fontSize = (27f * s).sp,
                     fontWeight = FontWeight.Bold,
@@ -620,7 +612,7 @@ private fun StepContent(
                 )
                 Spacer(Modifier.height((8f * s).dp))
                 Text(
-                    text = if (signupMode) t.createSub else t.signInSub,
+                    text = t.signInSub,
                     color = palette.muted,
                     fontSize = (15f * s).sp,
                     textAlign = TextAlign.Center,
@@ -668,15 +660,6 @@ private fun StepContent(
                     scale = s,
                     showArrow = true,
                     onClick = onStart,
-                )
-                Spacer(Modifier.height((18f * s).dp))
-                OrDivider(t.orLabel, palette, s)
-                Spacer(Modifier.height((18f * s).dp))
-                SecondaryButton(
-                    text = if (signupMode) t.signInBtn else t.createBtn,
-                    palette = palette,
-                    scale = s,
-                    onClick = onToggleSignup,
                 )
             }
 
@@ -875,33 +858,6 @@ private fun ErrorText(error: String?, palette: Palette, s: Float) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-@Composable
-private fun OrDivider(label: String, palette: Palette, s: Float) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(1.dp)
-                .background(palette.outline.copy(alpha = 0.55f)),
-        )
-        Text(
-            text = label,
-            color = palette.muted,
-            fontSize = (13f * s).sp,
-            modifier = Modifier.padding(horizontal = (14f * s).dp),
-        )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(1.dp)
-                .background(palette.outline.copy(alpha = 0.55f)),
-        )
-    }
 }
 
 @Composable
