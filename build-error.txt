@@ -43,7 +43,7 @@ val WideBreakpointDp: Float
 e: file:///home/runner/work/FChat-Android/FChat-Android/app/src/main/java/com/fchat/mobile/ui/LoginScreen.kt:362:46 Overload resolution ambiguity between candidates:
 val WideBreakpointDp: Float
 val WideBreakpointDp: Float
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1798674765897.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1798675023641.json
 
 FAILURE: Build failed with an exception.
 
@@ -58,6 +58,6 @@ Execution failed for task ':app:compileDebugKotlin'.
 > Run with --scan to get full insights.
 > Get more help at https://help.gradle.org.
 
-BUILD FAILED in 24s
+BUILD FAILED in 20s
 29 actionable tasks: 18 executed, 11 from cache
 exit=1
