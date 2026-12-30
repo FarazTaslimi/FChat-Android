@@ -326,8 +326,9 @@ fun FChatLoginApp() {
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+            val lightIcons = step != Step.Done && !dark
+            isAppearanceLightStatusBars = lightIcons
+            isAppearanceLightNavigationBars = lightIcons
         }
     }
 
@@ -335,6 +336,16 @@ fun FChatLoginApp() {
         LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = appFont(lang)),
     ) {
+        if (step == Step.Done && !token.isNullOrBlank()) {
+            FChatChatsScreen(
+                token = token.orEmpty(),
+                lang = lang,
+                displayName = userName,
+                email = userEmail,
+                prefs = prefs,
+                onSignOut = { signOut() },
+            )
+        } else {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -479,6 +490,7 @@ fun FChatLoginApp() {
                     }
                 }
             }
+        }
         }
     }
 }

@@ -12,7 +12,12 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Error from the FChat API. [code] is the machine code when the server sent one. */
-class FcException(val code: String?, val serverMessage: String, val retryAfter: Int? = null) : Exception(serverMessage)
+class FcException(
+    val code: String?,
+    val serverMessage: String,
+    val retryAfter: Int? = null,
+    val status: Int = 0,
+) : Exception(serverMessage)
 
 data class AuthStartResult(
     val deliveredTo: String,
@@ -25,6 +30,8 @@ data class FcUser(
     val email: String?,
     val displayName: String?,
     val hasPassword: Boolean,
+    val username: String? = null,
+    val avatarUrl: String? = null,
 )
 
 data class VerifyResult(
@@ -45,7 +52,7 @@ object FcApi {
         .retryOnConnectionFailure(true)
         .build()
 
-    private fun execute(
+    internal fun execute(
         method: String,
         path: String,
         body: JSONObject? = null,
@@ -57,10 +64,15 @@ object FcApi {
             .header("X-Client-Source", BuildConfig.FCHAT_API_SOURCE)
             .header("Accept", "application/json")
         if (token != null) builder.header("Authorization", "Bearer $token")
-        if (method == "POST") {
-            builder.post((body ?: JSONObject()).toString().toRequestBody(jsonType))
-        } else {
-            builder.get()
+        when (method) {
+            "POST" -> builder.post((body ?: JSONObject()).toString().toRequestBody(jsonType))
+            "PATCH" -> builder.patch((body ?: JSONObject()).toString().toRequestBody(jsonType))
+            "DELETE" -> if (body != null) {
+                builder.delete(body.toString().toRequestBody(jsonType))
+            } else {
+                builder.delete()
+            }
+            else -> builder.get()
         }
         try {
             client.newCall(builder.build()).execute().use { response ->
@@ -75,6 +87,7 @@ object FcApi {
                         code = json.optStringOrNull("code"),
                         serverMessage = json.optStringOrNull("error") ?: "HTTP ${response.code}",
                         retryAfter = if (json.has("retryAfter")) json.optInt("retryAfter") else null,
+                        status = response.code,
                     )
                 }
                 return json
@@ -145,9 +158,11 @@ object FcApi {
         email = json.optStringOrNull("email"),
         displayName = json.optStringOrNull("displayName"),
         hasPassword = json.optBoolean("hasPassword", false),
+        username = json.optStringOrNull("username"),
+        avatarUrl = json.optStringOrNull("avatarUrl"),
     )
 
-    private fun JSONObject.optStringOrNull(name: String): String? {
+    internal fun JSONObject.optStringOrNull(name: String): String? {
         if (!has(name) || isNull(name)) return null
         return optString(name).takeIf { it.isNotBlank() && it != "null" }
     }

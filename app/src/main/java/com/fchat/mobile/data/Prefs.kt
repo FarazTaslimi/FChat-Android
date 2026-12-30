@@ -36,7 +36,18 @@ class Prefs(context: Context) {
             sp.edit().putString("displayName", value).apply()
         }
 
+    var foldersSeeded: Boolean
+        get() = sp.getBoolean("foldersSeeded", false)
+        set(value) {
+            sp.edit().putBoolean("foldersSeeded", value).apply()
+        }
+
     fun clearSession() {
-        sp.edit().remove("token").remove("email").remove("displayName").apply()
+        sp.edit()
+            .remove("token")
+            .remove("email")
+            .remove("displayName")
+            .remove("foldersSeeded")
+            .apply()
     }
 }

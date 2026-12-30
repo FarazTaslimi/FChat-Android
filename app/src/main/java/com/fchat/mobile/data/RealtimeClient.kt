@@ -1,0 +1,85 @@
+package com.fchat.mobile.data
+
+import android.os.Handler
+import android.os.Looper
+import com.fchat.mobile.BuildConfig
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/** Small WebSocket client. It calls [onEvent] when the server sends chat or story changes. */
+class RealtimeClient(private val token: String, private val onEvent: () -> Unit) {
+    private val main = Handler(Looper.getMainLooper())
+    private val client = OkHttpClient.Builder()
+        .pingInterval(25, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    private val httpBase = BuildConfig.FCHAT_API_BASE_URL.trimEnd('/')
+    private val wsBase = when {
+        httpBase.startsWith("https://") -> "wss://" + httpBase.removePrefix("https://")
+        httpBase.startsWith("http://") -> "ws://" + httpBase.removePrefix("http://")
+        else -> httpBase
+    }
+    private var socket: WebSocket? = null
+    private var closed = false
+    private var retry = 0
+
+    private val listener = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            retry = 0
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (
+                text.contains("chat.refresh") ||
+                text.contains("message.new") ||
+                text.contains("message.updated") ||
+                text.contains("message.deleted") ||
+                text.contains("chat.read") ||
+                text.contains("story.")
+            ) {
+                onEvent()
+            }
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            scheduleReconnect()
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (code == 4001) {
+                onEvent()
+                return
+            }
+            scheduleReconnect()
+        }
+    }
+
+    fun connect() {
+        if (closed) return
+        val url = "$wsBase/api/ws?token=" + URLEncoder.encode(token, "UTF-8")
+        val request = Request.Builder()
+            .url(url)
+            .header("X-API-Key", BuildConfig.FCHAT_API_KEY)
+            .header("X-Client-Source", BuildConfig.FCHAT_API_SOURCE)
+            .build()
+        socket = client.newWebSocket(request, listener)
+    }
+
+    private fun scheduleReconnect() {
+        if (closed) return
+        retry = (retry + 1).coerceAtMost(6)
+        main.postDelayed({ connect() }, retry * 2000L)
+    }
+
+    fun close() {
+        closed = true
+        main.removeCallbacksAndMessages(null)
+        runCatching { socket?.close(1000, "bye") }
+    }
+}
