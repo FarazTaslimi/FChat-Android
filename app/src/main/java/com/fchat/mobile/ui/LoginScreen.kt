@@ -1,7 +1,13 @@
 package com.fchat.mobile.ui
 
 import android.app.Activity
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,19 +25,15 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,14 +48,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -64,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,10 +81,15 @@ import com.fchat.mobile.data.FcException
 import com.fchat.mobile.data.Prefs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.min
 
 private enum class Step { Loading, Email, Code, Name, Done }
 
 private val EmailRegex = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+
+// Same breakpoints and scale rule as the Windows app.
+private const val WideBreakpointDp = 760f
+private const val BaseFormWidthDp = 420f
 
 @Composable
 fun FChatLoginApp() {
@@ -330,400 +342,145 @@ fun FChatLoginApp() {
                     .imePadding(),
             ) {
                 val viewportHeight = maxHeight
+                val wide = maxWidth.value >= WideBreakpointDp
+                val s = if (wide) {
+                    min(maxWidth.value / 820f, maxHeight.value / 700f).coerceIn(1f, 1.35f)
+                } else {
+                    1f
+                }
+                val heroScale = if (wide) s * 1.3f else 1f
+                val formWidth = if (wide) {
+                    (BaseFormWidthDp * s).dp
+                } else {
+                    min(BaseFormWidthDp.dp, maxWidth - 52.dp)
+                }
+                val hPad = if (wide) (48f * s).dp else 26.dp
+                val vPad = if (wide) (28f * s).dp else 16.dp
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .heightIn(min = viewportHeight)
-                        .padding(horizontal = 26.dp, vertical = 16.dp),
+                        .padding(horizontal = hPad, vertical = vPad),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .widthIn(max = 420.dp)
-                            .fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    if (wide) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(palette.fieldBg)
-                                    .border(1.dp, palette.fieldBorder, RoundedCornerShape(50))
-                                    .padding(3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                LangChip("EN", lang == "en", palette) {
-                                    lang = "en"
-                                    prefs.lang = "en"
-                                }
-                                LangChip("فا", lang == "fa", palette) {
-                                    lang = "fa"
-                                    prefs.lang = "fa"
-                                }
-                            }
+                            TogglesRow(lang, dark, palette, s, onLangChange = { newLang ->
+                                lang = newLang
+                                prefs.lang = newLang
+                            }, onToggleTheme = {
+                                dark = !dark
+                                prefs.dark = dark
+                            })
+                        }
+                        Spacer(Modifier.height((18f * s).dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((44f * s).dp),
+                        ) {
                             Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.fieldBg)
-                                    .border(1.dp, palette.fieldBorder, CircleShape)
-                                    .clickable {
-                                        dark = !dark
-                                        prefs.dark = dark
-                                    },
+                                modifier = Modifier.weight(1f),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    painter = painterResource(
-                                        if (dark) R.drawable.ic_sun else R.drawable.ic_moon,
-                                    ),
-                                    contentDescription = null,
-                                    tint = palette.text,
-                                    modifier = Modifier.size(17.dp),
-                                )
+                                HeroSection(t, palette, heroScale)
                             }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-
-                    Column(
-                        modifier = Modifier
-                            .widthIn(max = 420.dp)
-                            .fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        LogoMark()
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "FChat",
-                            color = palette.text,
-                            fontSize = 40.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.5.sp,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = t.tagline,
-                            color = palette.muted,
-                            fontSize = 14.sp,
-                            letterSpacing = 0.4.sp,
-                        )
-                        Spacer(Modifier.height(30.dp))
-
-                        when (step) {
-                            Step.Loading -> {
-                                CircularProgressIndicator(
-                                    color = palette.accentStart,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(28.dp),
-                                )
-                                Spacer(Modifier.height(14.dp))
-                                Text(t.checking, color = palette.muted, fontSize = 14.sp)
-                                Spacer(Modifier.height(10.dp))
-                            }
-
-                            Step.Email -> {
-                                Text(
-                                    text = if (signupMode) t.createTitle else t.welcomeBack,
-                                    color = palette.text,
-                                    fontSize = 27.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = if (signupMode) t.createSub else t.signInSub,
-                                    color = palette.muted,
-                                    fontSize = 15.sp,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(26.dp))
-                                ThemedField(
-                                    value = email,
-                                    onValueChange = {
-                                        email = it
-                                        if (error != null) error = null
-                                    },
-                                    placeholder = t.emailLabel,
-                                    palette = palette,
-                                    icon = R.drawable.ic_mail,
-                                    keyboardType = KeyboardType.Email,
-                                    imeAction = ImeAction.Done,
-                                    onDone = { startWithEmail() },
-                                )
-                                if (passwordNeeded) {
-                                    Spacer(Modifier.height(12.dp))
-                                    ThemedField(
-                                        value = password,
-                                        onValueChange = {
-                                            password = it
-                                            if (error != null) error = null
-                                        },
-                                        placeholder = t.passwordLabel,
-                                        palette = palette,
-                                        icon = R.drawable.ic_lock,
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Done,
-                                        onDone = { startWithEmail() },
-                                        isPassword = true,
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = t.needPassword,
-                                        color = palette.muted,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                ErrorText(error, palette)
-                                Spacer(Modifier.height(20.dp))
-                                GradientButton(
-                                    text = t.continueLabel,
-                                    busy = busy,
-                                    palette = palette,
-                                    showArrow = true,
-                                    onClick = { startWithEmail() },
-                                )
-                                Spacer(Modifier.height(18.dp))
-                                OrDivider(t.orLabel, palette)
-                                Spacer(Modifier.height(18.dp))
-                                SecondaryButton(
-                                    text = if (signupMode) t.signInBtn else t.createBtn,
-                                    palette = palette,
-                                    onClick = {
-                                        signupMode = !signupMode
-                                        error = null
-                                        passwordNeeded = false
-                                        password = ""
-                                    },
-                                )
-                            }
-
-                            Step.Code -> {
-                                Text(
-                                    text = t.codeTitle,
-                                    color = palette.text,
-                                    fontSize = 25.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = if (delivery == "session") {
-                                        t.codeSentSession
-                                    } else {
-                                        t.codeSentEmail.replace("%s", email)
-                                    },
-                                    color = palette.muted,
-                                    fontSize = 14.sp,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(24.dp))
-                                ThemedField(
-                                    value = code,
-                                    onValueChange = { value ->
+                            Column(
+                                modifier = Modifier.width(formWidth),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                StepContent(
+                                    step, signupMode, email, password, passwordNeeded, code, delivery,
+                                    name, userEmail, userName, busy, error, cooldown, t, palette, s,
+                                    onEmailChange = { email = it; if (error != null) error = null },
+                                    onPasswordChange = { password = it; if (error != null) error = null },
+                                    onCodeChange = { value ->
                                         code = value.filter { it.isDigit() }.take(6)
                                         if (error != null) error = null
                                     },
-                                    placeholder = t.codeLabel,
-                                    palette = palette,
-                                    icon = R.drawable.ic_lock,
-                                    keyboardType = KeyboardType.NumberPassword,
-                                    imeAction = ImeAction.Done,
-                                    onDone = { verifyCode() },
-                                    centerText = true,
-                                )
-                                if (passwordNeeded) {
-                                    Spacer(Modifier.height(12.dp))
-                                    ThemedField(
-                                        value = password,
-                                        onValueChange = {
-                                            password = it
-                                            if (error != null) error = null
-                                        },
-                                        placeholder = t.passwordLabel,
-                                        palette = palette,
-                                        icon = R.drawable.ic_lock,
-                                        keyboardType = KeyboardType.Password,
-                                        imeAction = ImeAction.Done,
-                                        onDone = { sendCodeToEmail() },
-                                        isPassword = true,
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = t.needPassword,
-                                        color = palette.muted,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                ErrorText(error, palette)
-                                Spacer(Modifier.height(20.dp))
-                                GradientButton(
-                                    text = t.verifyBtn,
-                                    busy = busy,
-                                    palette = palette,
-                                    onClick = { verifyCode() },
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                if (delivery == "session") {
-                                    TextActionButton(
-                                        text = t.sendEmail,
-                                        palette = palette,
-                                        enabled = !busy,
-                                        onClick = { sendCodeToEmail() },
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                } else {
-                                    TextActionButton(
-                                        text = if (cooldown > 0) {
-                                            t.resendIn.replace("%d", cooldown.toString())
-                                        } else {
-                                            t.resend
-                                        },
-                                        palette = palette,
-                                        enabled = cooldown == 0 && !busy,
-                                        onClick = { resendCode() },
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                }
-                                TextActionButton(
-                                    text = t.changeEmail,
-                                    palette = palette,
-                                    enabled = !busy,
-                                    onClick = {
+                                    onNameChange = { name = it; if (error != null) error = null },
+                                    onStart = { startWithEmail() },
+                                    onVerify = { verifyCode() },
+                                    onSaveName = { saveName() },
+                                    onResend = { resendCode() },
+                                    onSendToEmail = { sendCodeToEmail() },
+                                    onBackToEmail = {
                                         step = Step.Email
                                         error = null
                                         passwordNeeded = false
                                         password = ""
                                         code = ""
                                     },
-                                )
-                            }
-
-                            Step.Name -> {
-                                Text(
-                                    text = t.nameTitle,
-                                    color = palette.text,
-                                    fontSize = 25.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = t.nameSub,
-                                    color = palette.muted,
-                                    fontSize = 14.sp,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(24.dp))
-                                ThemedField(
-                                    value = name,
-                                    onValueChange = {
-                                        name = it
-                                        if (error != null) error = null
+                                    onToggleSignup = {
+                                        signupMode = !signupMode
+                                        error = null
+                                        passwordNeeded = false
+                                        password = ""
                                     },
-                                    placeholder = t.nameLabel,
-                                    palette = palette,
-                                    icon = R.drawable.ic_user,
-                                    keyboardType = KeyboardType.Text,
-                                    imeAction = ImeAction.Done,
-                                    onDone = { saveName() },
+                                    onSignOut = { signOut() },
                                 )
-                                ErrorText(error, palette)
-                                Spacer(Modifier.height(20.dp))
-                                GradientButton(
-                                    text = t.continueLabel,
-                                    busy = busy,
-                                    palette = palette,
-                                    onClick = { saveName() },
-                                )
-                            }
-
-                            Step.Done -> {
-                                Box(
-                                    modifier = Modifier
-                                        .size(78.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(palette.accentStart, palette.accentEnd),
-                                            ),
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_check),
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(38.dp),
-                                    )
-                                }
-                                Spacer(Modifier.height(22.dp))
-                                Text(
-                                    text = t.doneTitle,
-                                    color = palette.text,
-                                    fontSize = 27.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = t.signedInAs.replace(
-                                        "%s",
-                                        userName?.takeIf { it.isNotBlank() } ?: userEmail.orEmpty(),
-                                    ),
-                                    color = palette.muted,
-                                    fontSize = 15.sp,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = t.nextNote,
-                                    color = palette.muted,
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(Modifier.height(26.dp))
-                                SecondaryButton(
-                                    text = t.logout,
-                                    palette = palette,
-                                    onClick = { signOut() },
-                                )
+                                Spacer(Modifier.height((26f * s).dp))
+                                FooterSection(t, palette, s)
                             }
                         }
-
-                        if (step != Step.Loading) {
-                            Spacer(Modifier.height(26.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
+                    } else {
+                        Column(
+                            modifier = Modifier.width(formWidth),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterEnd,
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_lock),
-                                    contentDescription = null,
-                                    tint = palette.muted,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(Modifier.size(7.dp))
-                                Text(
-                                    text = t.safeNote,
-                                    color = palette.muted,
-                                    fontSize = 12.sp,
-                                )
-                                Spacer(Modifier.size(7.dp))
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_heart),
-                                    contentDescription = null,
-                                    tint = palette.accentStart,
-                                    modifier = Modifier.size(15.dp),
-                                )
+                                TogglesRow(lang, dark, palette, s, onLangChange = { newLang ->
+                                    lang = newLang
+                                    prefs.lang = newLang
+                                }, onToggleTheme = {
+                                    dark = !dark
+                                    prefs.dark = dark
+                                })
                             }
+                            Spacer(Modifier.height((14f * s).dp))
+                            HeroSection(t, palette, heroScale)
+                            Spacer(Modifier.height((30f * s).dp))
+                            StepContent(
+                                step, signupMode, email, password, passwordNeeded, code, delivery,
+                                name, userEmail, userName, busy, error, cooldown, t, palette, s,
+                                onEmailChange = { email = it; if (error != null) error = null },
+                                onPasswordChange = { password = it; if (error != null) error = null },
+                                onCodeChange = { value ->
+                                    code = value.filter { it.isDigit() }.take(6)
+                                    if (error != null) error = null
+                                },
+                                onNameChange = { name = it; if (error != null) error = null },
+                                onStart = { startWithEmail() },
+                                onVerify = { verifyCode() },
+                                onSaveName = { saveName() },
+                                onResend = { resendCode() },
+                                onSendToEmail = { sendCodeToEmail() },
+                                onBackToEmail = {
+                                    step = Step.Email
+                                    error = null
+                                    passwordNeeded = false
+                                    password = ""
+                                    code = ""
+                                },
+                                onToggleSignup = {
+                                    signupMode = !signupMode
+                                    error = null
+                                    passwordNeeded = false
+                                    password = ""
+                                },
+                                onSignOut = { signOut() },
+                            )
+                            Spacer(Modifier.height((26f * s).dp))
+                            FooterSection(t, palette, s)
                         }
                     }
                 }
@@ -733,43 +490,422 @@ fun FChatLoginApp() {
 }
 
 @Composable
-private fun ErrorText(error: String?, palette: Palette) {
+private fun TogglesRow(
+    lang: String,
+    dark: Boolean,
+    palette: Palette,
+    s: Float,
+    onLangChange: (String) -> Unit,
+    onToggleTheme: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy((8f * s).dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(palette.fieldBg)
+                .border(1.dp, palette.fieldBorder, RoundedCornerShape(50))
+                .padding((3f * s).dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LangChip("EN", lang == "en", palette, s) { onLangChange("en") }
+            LangChip("فا", lang == "fa", palette, s) { onLangChange("fa") }
+        }
+        Box(
+            modifier = Modifier
+                .size((38f * s).dp)
+                .clip(CircleShape)
+                .background(palette.fieldBg)
+                .border(1.dp, palette.fieldBorder, CircleShape)
+                .clickable(onClick = onToggleTheme),
+            contentAlignment = Alignment.Center,
+        ) {
+            IconImage(
+                icon = if (dark) R.drawable.ic_sun else R.drawable.ic_moon,
+                tint = palette.text,
+                size = (17f * s).dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroSection(t: Strings, palette: Palette, heroScale: Float) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        LogoMark(heroScale)
+        Spacer(Modifier.height((10f * heroScale).dp))
+        Text(
+            text = "FChat",
+            color = palette.text,
+            fontSize = (40f * heroScale).sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (0.5f * heroScale).sp,
+        )
+        Spacer(Modifier.height((4f * heroScale).dp))
+        Text(
+            text = t.tagline,
+            color = palette.muted,
+            fontSize = (14f * heroScale).sp,
+            letterSpacing = (0.4f * heroScale).sp,
+        )
+    }
+}
+
+@Composable
+private fun FooterSection(t: Strings, palette: Palette, s: Float) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        IconImage(R.drawable.ic_lock, palette.muted, (15f * s).dp)
+        Spacer(Modifier.width((7f * s).dp))
+        Text(text = t.safeNote, color = palette.muted, fontSize = (12f * s).sp)
+        Spacer(Modifier.width((7f * s).dp))
+        IconImage(R.drawable.ic_heart, palette.accentStart, (15f * s).dp)
+    }
+}
+
+@Composable
+private fun StepContent(
+    step: Step,
+    signupMode: Boolean,
+    email: String,
+    password: String,
+    passwordNeeded: Boolean,
+    code: String,
+    delivery: String,
+    name: String,
+    userEmail: String?,
+    userName: String?,
+    busy: Boolean,
+    error: String?,
+    cooldown: Int,
+    t: Strings,
+    palette: Palette,
+    s: Float,
+    onEmailChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onCodeChange: (String) -> Unit,
+    onNameChange: (String) -> Unit,
+    onStart: () -> Unit,
+    onVerify: () -> Unit,
+    onSaveName: () -> Unit,
+    onResend: () -> Unit,
+    onSendToEmail: () -> Unit,
+    onBackToEmail: () -> Unit,
+    onToggleSignup: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        when (step) {
+            Step.Loading -> {
+                BusySpinner(color = palette.accentStart, size = (28f * s).dp)
+                Spacer(Modifier.height((14f * s).dp))
+                Text(t.checking, color = palette.muted, fontSize = (14f * s).sp)
+                Spacer(Modifier.height((10f * s).dp))
+            }
+
+            Step.Email -> {
+                Text(
+                    text = if (signupMode) t.createTitle else t.welcomeBack,
+                    color = palette.text,
+                    fontSize = (27f * s).sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((8f * s).dp))
+                Text(
+                    text = if (signupMode) t.createSub else t.signInSub,
+                    color = palette.muted,
+                    fontSize = (15f * s).sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((26f * s).dp))
+                ThemedField(
+                    value = email,
+                    onValueChange = onEmailChange,
+                    placeholder = t.emailLabel,
+                    palette = palette,
+                    icon = R.drawable.ic_mail,
+                    scale = s,
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Done,
+                    onDone = onStart,
+                )
+                if (passwordNeeded) {
+                    Spacer(Modifier.height((12f * s).dp))
+                    ThemedField(
+                        value = password,
+                        onValueChange = onPasswordChange,
+                        placeholder = t.passwordLabel,
+                        palette = palette,
+                        icon = R.drawable.ic_lock,
+                        scale = s,
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                        onDone = onStart,
+                        isPassword = true,
+                    )
+                    Spacer(Modifier.height((8f * s).dp))
+                    Text(
+                        text = t.needPassword,
+                        color = palette.muted,
+                        fontSize = (12f * s).sp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ErrorText(error, palette, s)
+                Spacer(Modifier.height((20f * s).dp))
+                GradientButton(
+                    text = t.continueLabel,
+                    busy = busy,
+                    palette = palette,
+                    scale = s,
+                    showArrow = true,
+                    onClick = onStart,
+                )
+                Spacer(Modifier.height((18f * s).dp))
+                OrDivider(t.orLabel, palette, s)
+                Spacer(Modifier.height((18f * s).dp))
+                SecondaryButton(
+                    text = if (signupMode) t.signInBtn else t.createBtn,
+                    palette = palette,
+                    scale = s,
+                    onClick = onToggleSignup,
+                )
+            }
+
+            Step.Code -> {
+                Text(
+                    text = t.codeTitle,
+                    color = palette.text,
+                    fontSize = (25f * s).sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((8f * s).dp))
+                Text(
+                    text = if (delivery == "session") {
+                        t.codeSentSession
+                    } else {
+                        t.codeSentEmail.replace("%s", email)
+                    },
+                    color = palette.muted,
+                    fontSize = (14f * s).sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((24f * s).dp))
+                ThemedField(
+                    value = code,
+                    onValueChange = onCodeChange,
+                    placeholder = t.codeLabel,
+                    palette = palette,
+                    icon = R.drawable.ic_lock,
+                    scale = s,
+                    keyboardType = KeyboardType.NumberPassword,
+                    imeAction = ImeAction.Done,
+                    onDone = onVerify,
+                    centerText = true,
+                )
+                if (passwordNeeded) {
+                    Spacer(Modifier.height((12f * s).dp))
+                    ThemedField(
+                        value = password,
+                        onValueChange = onPasswordChange,
+                        placeholder = t.passwordLabel,
+                        palette = palette,
+                        icon = R.drawable.ic_lock,
+                        scale = s,
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                        onDone = onSendToEmail,
+                        isPassword = true,
+                    )
+                    Spacer(Modifier.height((8f * s).dp))
+                    Text(
+                        text = t.needPassword,
+                        color = palette.muted,
+                        fontSize = (12f * s).sp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ErrorText(error, palette, s)
+                Spacer(Modifier.height((20f * s).dp))
+                GradientButton(
+                    text = t.verifyBtn,
+                    busy = busy,
+                    palette = palette,
+                    scale = s,
+                    onClick = onVerify,
+                )
+                Spacer(Modifier.height((10f * s).dp))
+                if (delivery == "session") {
+                    TextActionButton(
+                        text = t.sendEmail,
+                        palette = palette,
+                        scale = s,
+                        enabled = !busy,
+                        onClick = onSendToEmail,
+                    )
+                } else {
+                    TextActionButton(
+                        text = if (cooldown > 0) {
+                            t.resendIn.replace("%d", cooldown.toString())
+                        } else {
+                            t.resend
+                        },
+                        palette = palette,
+                        scale = s,
+                        enabled = cooldown == 0 && !busy,
+                        onClick = onResend,
+                    )
+                }
+                Spacer(Modifier.height((2f * s).dp))
+                TextActionButton(
+                    text = t.changeEmail,
+                    palette = palette,
+                    scale = s,
+                    enabled = !busy,
+                    onClick = onBackToEmail,
+                )
+            }
+
+            Step.Name -> {
+                Text(
+                    text = t.nameTitle,
+                    color = palette.text,
+                    fontSize = (25f * s).sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((8f * s).dp))
+                Text(
+                    text = t.nameSub,
+                    color = palette.muted,
+                    fontSize = (14f * s).sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((24f * s).dp))
+                ThemedField(
+                    value = name,
+                    onValueChange = onNameChange,
+                    placeholder = t.nameLabel,
+                    palette = palette,
+                    icon = R.drawable.ic_user,
+                    scale = s,
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                    onDone = onSaveName,
+                )
+                ErrorText(error, palette, s)
+                Spacer(Modifier.height((20f * s).dp))
+                GradientButton(
+                    text = t.continueLabel,
+                    busy = busy,
+                    palette = palette,
+                    scale = s,
+                    onClick = onSaveName,
+                )
+            }
+
+            Step.Done -> {
+                Box(
+                    modifier = Modifier
+                        .size((78f * s).dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(palette.accentStart, palette.accentEnd),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconImage(R.drawable.ic_check, Color.White, (38f * s).dp)
+                }
+                Spacer(Modifier.height((22f * s).dp))
+                Text(
+                    text = t.doneTitle,
+                    color = palette.text,
+                    fontSize = (27f * s).sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((8f * s).dp))
+                Text(
+                    text = t.signedInAs.replace(
+                        "%s",
+                        userName?.takeIf { it.isNotBlank() } ?: userEmail.orEmpty(),
+                    ),
+                    color = palette.muted,
+                    fontSize = (15f * s).sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((8f * s).dp))
+                Text(
+                    text = t.nextNote,
+                    color = palette.muted,
+                    fontSize = (13f * s).sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height((26f * s).dp))
+                SecondaryButton(
+                    text = t.logout,
+                    palette = palette,
+                    scale = s,
+                    onClick = onSignOut,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorText(error: String?, palette: Palette, s: Float) {
     if (error == null) return
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height((10f * s).dp))
     Text(
         text = error,
         color = palette.error,
-        fontSize = 13.sp,
+        fontSize = (13f * s).sp,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
 }
 
 @Composable
-private fun OrDivider(label: String, palette: Palette) {
+private fun OrDivider(label: String, palette: Palette, s: Float) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        HorizontalDivider(
-            modifier = Modifier.weight(1f),
-            color = palette.outline.copy(alpha = 0.55f),
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(palette.outline.copy(alpha = 0.55f)),
         )
         Text(
             text = label,
             color = palette.muted,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(horizontal = 14.dp),
+            fontSize = (13f * s).sp,
+            modifier = Modifier.padding(horizontal = (14f * s).dp),
         )
-        HorizontalDivider(
-            modifier = Modifier.weight(1f),
-            color = palette.outline.copy(alpha = 0.55f),
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(palette.outline.copy(alpha = 0.55f)),
         )
     }
 }
 
 @Composable
-private fun LangChip(label: String, active: Boolean, palette: Palette, onClick: () -> Unit) {
+private fun LangChip(label: String, active: Boolean, palette: Palette, s: Float, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -781,13 +917,13 @@ private fun LangChip(label: String, active: Boolean, palette: Palette, onClick: 
                 },
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 6.dp),
+            .padding(horizontal = (13f * s).dp, vertical = (6f * s).dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = if (active) Color.White else palette.muted,
-            fontSize = 12.sp,
+            fontSize = (12f * s).sp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = if (label == "EN") InterFamily else VazirmatnFamily,
         )
@@ -823,8 +959,8 @@ private fun BlobBackground(palette: Palette) {
 }
 
 @Composable
-private fun LogoMark() {
-    Canvas(Modifier.size(width = 86.dp, height = 64.dp)) {
+private fun LogoMark(scale: Float) {
+    Canvas(Modifier.size(width = (86f * scale).dp, height = (64f * scale).dp)) {
         val w = size.width
         val h = size.height
         val path = Path().apply {
@@ -840,7 +976,48 @@ private fun LogoMark() {
                 start = Offset(0f, 0f),
                 end = Offset(w, h),
             ),
-            style = Stroke(width = 13.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = (13f * scale).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+@Composable
+private fun IconImage(icon: Int, tint: Color, size: Dp) {
+    Image(
+        painter = painterResource(icon),
+        contentDescription = null,
+        colorFilter = ColorFilter.tint(tint),
+        modifier = Modifier.size(size),
+    )
+}
+
+// Custom spinner. Same shape as the Windows spinner.
+@Composable
+private fun BusySpinner(color: Color, size: Dp) {
+    val transition = rememberInfiniteTransition(label = "spinner")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = LinearEasing)),
+        label = "angle",
+    )
+    Canvas(
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer { rotationZ = angle },
+    ) {
+        val f = this.size.minDimension / 24f
+        val cx = 12f * f
+        val cy = 12f * f
+        val r = 9f * f
+        drawArc(
+            color = color,
+            startAngle = -90f,
+            sweepAngle = 290f,
+            useCenter = false,
+            topLeft = Offset(cx - r, cy - r),
+            size = Size(r * 2f, r * 2f),
+            style = Stroke(width = 2.6f * f, cap = StrokeCap.Round),
         )
     }
 }
@@ -850,14 +1027,15 @@ private fun GradientButton(
     text: String,
     busy: Boolean,
     palette: Palette,
+    scale: Float,
     showArrow: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .height((56f * scale).dp)
+            .clip(RoundedCornerShape((20f * scale).dp))
             .background(
                 brush = Brush.horizontalGradient(listOf(palette.accentStart, palette.accentEnd)),
             )
@@ -865,29 +1043,20 @@ private fun GradientButton(
         contentAlignment = Alignment.Center,
     ) {
         if (busy) {
-            CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier.size(22.dp),
-            )
+            BusySpinner(color = Color.White, size = (22f * scale).dp)
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy((10f * scale).dp),
             ) {
                 Text(
                     text = text,
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = (16f * scale).sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (showArrow) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_right),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp),
-                    )
+                    IconImage(R.drawable.ic_arrow_right, Color.White, (19f * scale).dp)
                 }
             }
         }
@@ -895,30 +1064,25 @@ private fun GradientButton(
 }
 
 @Composable
-private fun SecondaryButton(text: String, palette: Palette, onClick: () -> Unit) {
+private fun SecondaryButton(text: String, palette: Palette, scale: Float, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, palette.outline, RoundedCornerShape(20.dp))
+            .height((56f * scale).dp)
+            .clip(RoundedCornerShape((20f * scale).dp))
+            .border(1.dp, palette.outline, RoundedCornerShape((20f * scale).dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy((9f * scale).dp),
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_user),
-                contentDescription = null,
-                tint = palette.text,
-                modifier = Modifier.size(19.dp),
-            )
+            IconImage(R.drawable.ic_user, palette.text, (19f * scale).dp)
             Text(
                 text = text,
                 color = palette.text,
-                fontSize = 16.sp,
+                fontSize = (16f * scale).sp,
                 fontWeight = FontWeight.Medium,
             )
         }
@@ -926,23 +1090,30 @@ private fun SecondaryButton(text: String, palette: Palette, onClick: () -> Unit)
 }
 
 @Composable
-private fun TextActionButton(text: String, palette: Palette, enabled: Boolean, onClick: () -> Unit) {
+private fun TextActionButton(
+    text: String,
+    palette: Palette,
+    scale: Float,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape((12f * scale).dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = (14f * scale).dp, vertical = (10f * scale).dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             color = if (enabled) palette.muted else palette.muted.copy(alpha = 0.5f),
-            fontSize = 14.sp,
+            fontSize = (14f * scale).sp,
             fontWeight = FontWeight.Medium,
         )
     }
 }
 
+// Custom text field. Same look as the Windows field: rounded box, leading icon, accent focus border.
 @Composable
 private fun ThemedField(
     value: String,
@@ -950,52 +1121,29 @@ private fun ThemedField(
     placeholder: String,
     palette: Palette,
     icon: Int,
+    scale: Float,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done,
     onDone: () -> Unit = {},
     isPassword: Boolean = false,
     centerText: Boolean = false,
 ) {
-    OutlinedTextField(
+    var focused by remember { mutableStateOf(false) }
+    val radius = RoundedCornerShape((18f * scale).dp)
+    BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused },
         singleLine = true,
-        placeholder = {
-            Text(
-                text = placeholder,
-                color = palette.muted,
-                fontSize = 15.sp,
-            )
-        },
-        leadingIcon = {
-            Icon(
-                painter = painterResource(icon),
-                contentDescription = null,
-                tint = palette.muted,
-                modifier = Modifier.size(20.dp),
-            )
-        },
-        shape = RoundedCornerShape(18.dp),
         textStyle = LocalTextStyle.current.copy(
             color = palette.text,
-            fontSize = 16.sp,
+            fontSize = (16f * scale).sp,
             textAlign = if (centerText) TextAlign.Center else TextAlign.Start,
-            letterSpacing = if (centerText) 6.sp else 0.sp,
+            letterSpacing = if (centerText) (6f * scale).sp else 0.sp,
         ),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = palette.text,
-            unfocusedTextColor = palette.text,
-            cursorColor = palette.accentStart,
-            focusedContainerColor = palette.fieldBg,
-            unfocusedContainerColor = palette.fieldBg,
-            focusedBorderColor = palette.accentStart,
-            unfocusedBorderColor = palette.fieldBorder,
-            focusedLeadingIconColor = palette.muted,
-            unfocusedLeadingIconColor = palette.muted,
-            focusedPlaceholderColor = palette.muted,
-            unfocusedPlaceholderColor = palette.muted,
-        ),
+        cursorBrush = SolidColor(palette.accentStart),
         visualTransformation = if (isPassword) {
             PasswordVisualTransformation()
         } else {
@@ -1003,5 +1151,33 @@ private fun ThemedField(
         },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((56f * scale).dp)
+                    .clip(radius)
+                    .background(palette.fieldBg)
+                    .border(1.dp, if (focused) palette.accentStart else palette.fieldBorder, radius)
+                    .padding(start = (16f * scale).dp, end = (12f * scale).dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconImage(icon, palette.muted, (20f * scale).dp)
+                Spacer(Modifier.width((10f * scale).dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = if (centerText) Alignment.Center else Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            color = palette.muted,
+                            fontSize = (15f * scale).sp,
+                        )
+                    }
+                    innerTextField()
+                }
+            }
+        },
     )
 }
