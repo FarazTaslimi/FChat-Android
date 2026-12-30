@@ -1,0 +1,32 @@
+name: Apply chats patch
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download and apply
+        run: |
+          curl -fsSL --retry 4 --retry-delay 3 -o /tmp/patch.b64 "https://tmpfiles.org/dl/1798674728.eeedb5bfddf3f97f/wLeww6sT26Vg/android-chats.b64"
+          base64 -d /tmp/patch.b64 > /tmp/patch.tar.gz
+          tar xzf /tmp/patch.tar.gz -C .
+          rm -f .github/workflows/apply-chats.yml
+
+      - name: Commit and push
+        run: |
+          git config user.name "fchat-bot"
+          git config user.email "bot@fchat.local"
+          git add -A
+          git commit -m "Android chats page with backend data, glass menus and long-press actions"
+          git push origin HEAD:main
