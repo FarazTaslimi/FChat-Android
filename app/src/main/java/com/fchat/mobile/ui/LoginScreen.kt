@@ -26,13 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,10 +54,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,13 +68,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.fchat.mobile.R
 import com.fchat.mobile.data.FcApi
 import com.fchat.mobile.data.FcException
 import com.fchat.mobile.data.Prefs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.cos
-import kotlin.math.sin
 
 private enum class Step { Loading, Email, Code, Name, Done }
 
@@ -323,6 +315,7 @@ fun FChatLoginApp() {
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = appFont(lang)),
     ) {
         Box(
             modifier = Modifier
@@ -385,7 +378,14 @@ fun FChatLoginApp() {
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                ThemeGlyph(dark, palette)
+                                Icon(
+                                    painter = painterResource(
+                                        if (dark) R.drawable.ic_sun else R.drawable.ic_moon,
+                                    ),
+                                    contentDescription = null,
+                                    tint = palette.text,
+                                    modifier = Modifier.size(17.dp),
+                                )
                             }
                         }
                     }
@@ -451,7 +451,7 @@ fun FChatLoginApp() {
                                     },
                                     placeholder = t.emailLabel,
                                     palette = palette,
-                                    icon = Icons.Default.Email,
+                                    icon = R.drawable.ic_mail,
                                     keyboardType = KeyboardType.Email,
                                     imeAction = ImeAction.Done,
                                     onDone = { startWithEmail() },
@@ -466,7 +466,7 @@ fun FChatLoginApp() {
                                         },
                                         placeholder = t.passwordLabel,
                                         palette = palette,
-                                        icon = Icons.Default.Lock,
+                                        icon = R.drawable.ic_lock,
                                         keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done,
                                         onDone = { startWithEmail() },
@@ -532,7 +532,7 @@ fun FChatLoginApp() {
                                     },
                                     placeholder = t.codeLabel,
                                     palette = palette,
-                                    icon = Icons.Default.Lock,
+                                    icon = R.drawable.ic_lock,
                                     keyboardType = KeyboardType.NumberPassword,
                                     imeAction = ImeAction.Done,
                                     onDone = { verifyCode() },
@@ -548,7 +548,7 @@ fun FChatLoginApp() {
                                         },
                                         placeholder = t.passwordLabel,
                                         palette = palette,
-                                        icon = Icons.Default.Lock,
+                                        icon = R.drawable.ic_lock,
                                         keyboardType = KeyboardType.Password,
                                         imeAction = ImeAction.Done,
                                         onDone = { sendCodeToEmail() },
@@ -630,7 +630,7 @@ fun FChatLoginApp() {
                                     },
                                     placeholder = t.nameLabel,
                                     palette = palette,
-                                    icon = Icons.Default.Person,
+                                    icon = R.drawable.ic_user,
                                     keyboardType = KeyboardType.Text,
                                     imeAction = ImeAction.Done,
                                     onDone = { saveName() },
@@ -658,7 +658,7 @@ fun FChatLoginApp() {
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        painter = painterResource(R.drawable.ic_check),
                                         contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(38.dp),
@@ -705,7 +705,7 @@ fun FChatLoginApp() {
                                 horizontalArrangement = Arrangement.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Lock,
+                                    painter = painterResource(R.drawable.ic_lock),
                                     contentDescription = null,
                                     tint = palette.muted,
                                     modifier = Modifier.size(15.dp),
@@ -718,7 +718,7 @@ fun FChatLoginApp() {
                                 )
                                 Spacer(Modifier.size(7.dp))
                                 Icon(
-                                    imageVector = Icons.Default.FavoriteBorder,
+                                    painter = painterResource(R.drawable.ic_heart),
                                     contentDescription = null,
                                     tint = palette.accentStart,
                                     modifier = Modifier.size(15.dp),
@@ -789,48 +789,8 @@ private fun LangChip(label: String, active: Boolean, palette: Palette, onClick: 
             color = if (active) Color.White else palette.muted,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
+            fontFamily = if (label == "EN") InterFamily else VazirmatnFamily,
         )
-    }
-}
-
-@Composable
-private fun ThemeGlyph(dark: Boolean, palette: Palette) {
-    Canvas(Modifier.size(17.dp)) {
-        val color = palette.text
-        val strokeWidth = size.minDimension * 0.11f
-        if (dark) {
-            // Sun: switch to light theme.
-            val radius = size.minDimension * 0.22f
-            drawCircle(
-                color = color,
-                radius = radius,
-                center = center,
-                style = Stroke(width = strokeWidth),
-            )
-            for (i in 0 until 8) {
-                val angle = Math.toRadians(i * 45.0)
-                val dir = Offset(cos(angle).toFloat(), sin(angle).toFloat())
-                drawLine(
-                    color = color,
-                    start = center + dir * (radius * 1.75f),
-                    end = center + dir * (radius * 2.35f),
-                    strokeWidth = strokeWidth,
-                    cap = StrokeCap.Round,
-                )
-            }
-        } else {
-            // Moon: switch to dark theme.
-            drawCircle(
-                color = color,
-                radius = size.minDimension * 0.34f,
-                center = center,
-            )
-            drawCircle(
-                color = palette.fieldBg,
-                radius = size.minDimension * 0.30f,
-                center = Offset(center.x + size.minDimension * 0.20f, center.y - size.minDimension * 0.14f),
-            )
-        }
     }
 }
 
@@ -923,7 +883,7 @@ private fun GradientButton(
                 )
                 if (showArrow) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        painter = painterResource(R.drawable.ic_arrow_right),
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(19.dp),
@@ -950,7 +910,7 @@ private fun SecondaryButton(text: String, palette: Palette, onClick: () -> Unit)
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.Person,
+                painter = painterResource(R.drawable.ic_user),
                 contentDescription = null,
                 tint = palette.text,
                 modifier = Modifier.size(19.dp),
@@ -989,7 +949,7 @@ private fun ThemedField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     palette: Palette,
-    icon: ImageVector,
+    icon: Int,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done,
     onDone: () -> Unit = {},
@@ -1010,7 +970,7 @@ private fun ThemedField(
         },
         leadingIcon = {
             Icon(
-                imageVector = icon,
+                painter = painterResource(icon),
                 contentDescription = null,
                 tint = palette.muted,
                 modifier = Modifier.size(20.dp),
