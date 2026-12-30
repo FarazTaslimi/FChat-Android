@@ -352,7 +352,7 @@ fun FChatLoginApp() {
                 val formWidth = if (wide) {
                     (BaseFormWidthDp * s).dp
                 } else {
-                    min(BaseFormWidthDp.dp, maxWidth - 52.dp)
+                    (maxWidth.value - 52f).coerceIn(0f, BaseFormWidthDp).dp
                 }
                 val hPad = if (wide) (48f * s).dp else 26.dp
                 val vPad = if (wide) (28f * s).dp else 16.dp
