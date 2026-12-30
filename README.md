@@ -12,6 +12,8 @@ This first version has the sign-in screen only:
 ## Build
 
 ```sh
+pip install fonttools==4.69.1
+python scripts/fetch_fonts.py --out app/src/main/res/font
 gradle assembleDebug
 ```
 
@@ -33,12 +35,13 @@ the `fchat-debug-apk` artifact. The key comes from the `FCHAT_API_KEY` secret.
 - `app/src/main/java/com/fchat/mobile/ui/Theme.kt` (dark and light colors)
 - `app/src/main/java/com/fchat/mobile/data/Api.kt` (OkHttp client for the FChat API)
 - `app/src/main/java/com/fchat/mobile/data/Prefs.kt` (session, language, theme storage)
-- `app/src/main/res/font/` (Inter and Vazirmatn fonts)
 - `app/src/main/res/drawable/ic_*.xml` (Lucide icon paths)
+- `scripts/fetch_fonts.py` (downloads and cuts the Inter and Vazirmatn fonts)
 
 ## Fonts and icons
 
 The app does not use system fonts or Material icons.
-It bundles Inter (English) and Vazirmatn (Persian), and it draws its icons
-from Lucide SVG paths. The Windows app uses the same files and paths.
-See `THIRD_PARTY_NOTICES.md`.
+The build script `scripts/fetch_fonts.py` gets Inter (English) and Vazirmatn
+(Persian) from their official releases and cuts the fonts. Icons are drawn
+from Lucide SVG paths. The Windows app runs the same script and uses the same
+icon paths. See `THIRD_PARTY_NOTICES.md`.
