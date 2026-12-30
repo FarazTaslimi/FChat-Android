@@ -33,3 +33,12 @@ the `fchat-debug-apk` artifact. The key comes from the `FCHAT_API_KEY` secret.
 - `app/src/main/java/com/fchat/mobile/ui/Theme.kt` (dark and light colors)
 - `app/src/main/java/com/fchat/mobile/data/Api.kt` (OkHttp client for the FChat API)
 - `app/src/main/java/com/fchat/mobile/data/Prefs.kt` (session, language, theme storage)
+- `app/src/main/res/font/` (Inter and Vazirmatn fonts)
+- `app/src/main/res/drawable/ic_*.xml` (Lucide icon paths)
+
+## Fonts and icons
+
+The app does not use system fonts or Material icons.
+It bundles Inter (English) and Vazirmatn (Persian), and it draws its icons
+from Lucide SVG paths. The Windows app uses the same files and paths.
+See `THIRD_PARTY_NOTICES.md`.
