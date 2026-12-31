@@ -148,8 +148,8 @@ import java.util.Locale
 import kotlin.math.min
 
 internal const val StoryDurationMs = 4500L
-internal const val WideBreakpointDp = 760f
-internal const val DesignWidthDp = 390f
+internal const val ChatWideBreakpointDp = 760f
+internal const val ChatDesignWidthDp = 390f
 
 internal object ChatColors {
     val Text = Color(0xFFF5F3FF)
@@ -894,11 +894,11 @@ fun FChatChatsScreen(
                 ),
             ),
     ) {
-        val wide = maxWidth.value >= WideBreakpointDp
+        val wide = maxWidth.value >= ChatWideBreakpointDp
         val scale = if (wide) {
             min(maxWidth.value / 820f, maxHeight.value / 700f).coerceIn(1f, 1.35f)
         } else {
-            maxWidth.value / DesignWidthDp
+            maxWidth.value / ChatDesignWidthDp
         }
         val baseDensity = LocalDensity.current
         CompositionLocalProvider(
@@ -907,7 +907,7 @@ fun FChatChatsScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 val frame = if (wide) {
                     Modifier
-                        .width(DesignWidthDp.dp)
+                        .width(ChatDesignWidthDp.dp)
                         .fillMaxHeight()
                         .padding(vertical = 12.dp)
                         .shadow(30.dp, RoundedCornerShape(34.dp), clip = false, ambientColor = Color(0xCC000000), spotColor = Color(0xCC000000))
@@ -915,7 +915,7 @@ fun FChatChatsScreen(
                         .border(1.dp, Color(0x24A09CE6), RoundedCornerShape(34.dp))
                 } else {
                     Modifier
-                        .width(DesignWidthDp.dp)
+                        .width(ChatDesignWidthDp.dp)
                         .fillMaxHeight()
                 }
                 Box(modifier = frame) {
