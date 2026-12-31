@@ -8,11 +8,12 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-/** Small WebSocket client. It calls [onEvent] when the server sends chat or story changes. */
-class RealtimeClient(private val token: String, private val onEvent: () -> Unit) {
+/** Small WebSocket client. It calls [onEvent] with each server event as JSON text. */
+class RealtimeClient(private val token: String, private val onEvent: (String) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
@@ -35,16 +36,7 @@ class RealtimeClient(private val token: String, private val onEvent: () -> Unit)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (
-                text.contains("chat.refresh") ||
-                text.contains("message.new") ||
-                text.contains("message.updated") ||
-                text.contains("message.deleted") ||
-                text.contains("chat.read") ||
-                text.contains("story.")
-            ) {
-                onEvent()
-            }
+            main.post { if (!closed) onEvent(text) }
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -53,7 +45,7 @@ class RealtimeClient(private val token: String, private val onEvent: () -> Unit)
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (code == 4001) {
-                onEvent()
+                main.post { if (!closed) onEvent("") }
                 return
             }
             scheduleReconnect()
@@ -69,6 +61,15 @@ class RealtimeClient(private val token: String, private val onEvent: () -> Unit)
             .header("X-Client-Source", BuildConfig.FCHAT_API_SOURCE)
             .build()
         socket = client.newWebSocket(request, listener)
+    }
+
+    /** Tells the server that this user is typing in [chatId]. */
+    fun sendTyping(chatId: String) {
+        if (closed) return
+        val payload = runCatching {
+            JSONObject().put("type", "typing").put("chatId", chatId).toString()
+        }.getOrNull() ?: return
+        socket?.send(payload)
     }
 
     private fun scheduleReconnect() {

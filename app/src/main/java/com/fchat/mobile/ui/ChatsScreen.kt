@@ -480,6 +480,10 @@ fun FChatChatsScreen(
     var accountMenuOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
     var notifOpen by remember { mutableStateOf(false) }
+    var activeChat by remember { mutableStateOf<ChatItem?>(null) }
+    var realtimeRef by remember { mutableStateOf<RealtimeClient?>(null) }
+    var lastRealtimeEvent by remember { mutableStateOf("") }
+    var realtimeSeq by remember { mutableIntStateOf(0) }
     var viewerVisible by remember { mutableStateOf(false) }
     var viewerGroup by remember { mutableStateOf<StoryGroup?>(null) }
     var likedStoryIds by remember { mutableStateOf(setOf<String>()) }
@@ -516,6 +520,7 @@ fun FChatChatsScreen(
 
     fun replaceChat(updated: ChatItem) {
         chats = chats.map { if (it.id == updated.id) updated else it }
+        if (activeChat?.id == updated.id) activeChat = updated
     }
 
     fun closeSheet() {
@@ -791,6 +796,8 @@ fun FChatChatsScreen(
             me = user
             val freshChats = FcApi.fetchChats(token)
             chats = freshChats
+            val open = activeChat
+            if (open != null) activeChat = freshChats.firstOrNull { it.id == open.id }
             var freshFolders = runCatching { FcApi.fetchFolders(token) }.getOrElse { emptyList() }
             if (freshFolders.isEmpty() && !prefs.foldersSeeded) {
                 freshFolders = seedFolders()
@@ -827,11 +834,19 @@ fun FChatChatsScreen(
     }
 
     DisposableEffect(token) {
-        val realtime = RealtimeClient(token) {
-            scope.launch { loadData(false) }
+        val realtime = RealtimeClient(token) { raw ->
+            lastRealtimeEvent = raw
+            realtimeSeq += 1
+            if (raw.isNotBlank() && !raw.contains("\"typing\"")) {
+                scope.launch { loadData(false) }
+            }
         }
+        realtimeRef = realtime
         realtime.connect()
-        onDispose { realtime.close() }
+        onDispose {
+            realtimeRef = null
+            realtime.close()
+        }
     }
 
     LaunchedEffect(toastSeq) {
@@ -920,7 +935,27 @@ fun FChatChatsScreen(
                 }
                 Box(modifier = frame) {
                     ChatBackground(Modifier.fillMaxSize())
-
+                    val openChat = activeChat
+                    if (openChat != null) {
+                        ConversationScreen(
+                            token = token,
+                            lang = lang,
+                            chat = openChat,
+                            me = me,
+                            t = t,
+                            realtime = realtimeRef,
+                            realtimeEvent = lastRealtimeEvent,
+                            realtimeSeq = realtimeSeq,
+                            onBack = { activeChat = null },
+                            onMore = { openChatSheet(openChat) },
+                            onRead = {
+                                chats = chats.map { if (it.id == openChat.id) it.copy(unreadCount = 0) else it }
+                                if (activeChat?.id == openChat.id) activeChat = openChat.copy(unreadCount = 0)
+                            },
+                            onToast = { message -> showToast(message) },
+                            onSignOut = onSignOut,
+                        )
+                    } else {
                     Column(Modifier.fillMaxSize().systemBarsPadding()) {
                         Spacer(Modifier.height(6.dp))
                         TopBar(
@@ -1026,7 +1061,7 @@ fun FChatChatsScreen(
                                             chat = chat,
                                             selected = index == 0 && normalizedQuery.isEmpty(),
                                             t = t,
-                                            onClick = { showToast(t.openingLater) },
+                                            onClick = { activeChat = chat },
                                             onLongClick = { openChatSheet(chat) },
                                         )
                                     }
@@ -1038,6 +1073,7 @@ fun FChatChatsScreen(
                             t = t,
                             onSoon = { message -> showToast(message) },
                         )
+                    }
                     }
 
                     // Account menu

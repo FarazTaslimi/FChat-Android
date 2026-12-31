@@ -77,6 +77,86 @@ data class ChatFolder(
     val position: Int,
 )
 
+data class ChatMedia(
+    val id: String,
+    val kind: String,
+    val mimeType: String?,
+    val fileName: String?,
+    val durationMs: Long?,
+    val width: Int?,
+    val height: Int?,
+    val url: String?,
+    val expired: Boolean,
+)
+
+data class ChatLinkPreview(
+    val url: String,
+    val title: String?,
+    val description: String?,
+    val imageUrl: String?,
+    val siteName: String?,
+)
+
+data class ChatReply(
+    val id: String,
+    val senderName: String,
+    val body: String,
+    val kind: String,
+    val deleted: Boolean,
+)
+
+data class ChatReaction(
+    val emoji: String,
+    val count: Int,
+    val mine: Boolean,
+)
+
+data class ChatPollOption(
+    val id: String,
+    val text: String,
+    val votes: Int,
+    val voted: Boolean,
+)
+
+data class ChatPoll(
+    val question: String,
+    val totalVotes: Int,
+    val options: List<ChatPollOption>,
+)
+
+data class ChatMessage(
+    val id: String,
+    val chatId: String,
+    val senderId: String,
+    val senderName: String,
+    val body: String,
+    val kind: String,
+    val media: ChatMedia?,
+    val createdAt: Long,
+    val editedAt: Long?,
+    val deletedAt: Long?,
+    val replyTo: ChatReply?,
+    val reactions: List<ChatReaction>,
+    val pinnedAt: Long?,
+    val clientId: String?,
+    val forwardedFromId: String?,
+    val preview: ChatLinkPreview?,
+    val poll: ChatPoll?,
+    val pending: Boolean = false,
+)
+
+data class ChatRead(
+    val userId: String,
+    val lastReadAt: Long,
+)
+
+data class ChatMessagesPage(
+    val chat: ChatItem,
+    val messages: List<ChatMessage>,
+    val reads: List<ChatRead>,
+    val hasMore: Boolean,
+)
+
 private fun JSONObject.str(name: String): String? {
     if (!has(name) || isNull(name)) return null
     return optString(name).takeIf { it.isNotBlank() && it != "null" }
@@ -197,6 +277,184 @@ private fun ruleJson(rule: String): JSONObject = when (rule) {
 
 private fun chatFromResponse(json: JSONObject): ChatItem =
     parseChat(json.optJSONObject("chat") ?: JSONObject())
+
+private fun parseMedia(json: JSONObject?): ChatMedia? {
+    if (json == null) return null
+    return ChatMedia(
+        id = json.optString("id"),
+        kind = json.str("kind") ?: "photo",
+        mimeType = json.str("mimeType"),
+        fileName = json.str("fileName"),
+        durationMs = json.longOrNull("durationMs"),
+        width = json.intOrNull("width"),
+        height = json.intOrNull("height"),
+        url = json.str("url"),
+        expired = json.optBoolean("expired", false),
+    )
+}
+
+private fun parsePreview(json: JSONObject?): ChatLinkPreview? {
+    if (json == null) return null
+    val url = json.str("url") ?: return null
+    return ChatLinkPreview(
+        url = url,
+        title = json.str("title"),
+        description = json.str("description"),
+        imageUrl = json.str("imageUrl"),
+        siteName = json.str("siteName"),
+    )
+}
+
+private fun parseReply(json: JSONObject?): ChatReply? {
+    if (json == null) return null
+    return ChatReply(
+        id = json.optString("id"),
+        senderName = json.optString("senderName"),
+        body = json.optString("body"),
+        kind = json.str("kind") ?: "text",
+        deleted = json.optBoolean("deleted", false),
+    )
+}
+
+private fun parseReactions(json: JSONObject): List<ChatReaction> {
+    val arr = json.optJSONArray("reactions") ?: return emptyList()
+    val list = mutableListOf<ChatReaction>()
+    for (i in 0 until arr.length()) {
+        val item = arr.optJSONObject(i) ?: continue
+        val emoji = item.str("emoji") ?: continue
+        list.add(
+            ChatReaction(
+                emoji = emoji,
+                count = item.optInt("count", 0),
+                mine = item.optBoolean("mine", false),
+            ),
+        )
+    }
+    return list
+}
+
+fun parsePoll(json: JSONObject?): ChatPoll? {
+    if (json == null) return null
+    val options = mutableListOf<ChatPollOption>()
+    val arr = json.optJSONArray("options")
+    if (arr != null) {
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            options.add(
+                ChatPollOption(
+                    id = item.optString("id"),
+                    text = item.optString("text"),
+                    votes = item.optInt("votes", 0),
+                    voted = item.optBoolean("voted", false),
+                ),
+            )
+        }
+    }
+    return ChatPoll(
+        question = json.optString("question"),
+        totalVotes = json.optInt("totalVotes", 0),
+        options = options,
+    )
+}
+
+fun parseMessage(json: JSONObject): ChatMessage = ChatMessage(
+    id = json.optString("id"),
+    chatId = json.optString("chatId"),
+    senderId = json.optString("senderId"),
+    senderName = json.str("senderName") ?: "User",
+    body = json.optString("body"),
+    kind = json.str("kind") ?: "text",
+    media = parseMedia(json.optJSONObject("media")),
+    createdAt = json.optLong("createdAt", 0L),
+    editedAt = json.longOrNull("editedAt"),
+    deletedAt = json.longOrNull("deletedAt"),
+    replyTo = parseReply(json.optJSONObject("replyTo")),
+    reactions = parseReactions(json),
+    pinnedAt = json.longOrNull("pinnedAt"),
+    clientId = json.str("clientId"),
+    forwardedFromId = json.str("forwardedFromId"),
+    preview = parsePreview(json.optJSONObject("preview")),
+    poll = parsePoll(json.optJSONObject("poll")),
+)
+
+private fun parseReads(json: JSONObject): List<ChatRead> {
+    val arr = json.optJSONArray("reads") ?: return emptyList()
+    val list = mutableListOf<ChatRead>()
+    for (i in 0 until arr.length()) {
+        val item = arr.optJSONObject(i) ?: continue
+        list.add(ChatRead(userId = item.optString("userId"), lastReadAt = item.optLong("lastReadAt", 0L)))
+    }
+    return list
+}
+
+private fun messageFromResponse(json: JSONObject): ChatMessage =
+    parseMessage(json.optJSONObject("message") ?: JSONObject())
+
+suspend fun FcApi.fetchMessages(
+    token: String,
+    chatId: String,
+    limit: Int = 50,
+    before: String? = null,
+): ChatMessagesPage = withContext(Dispatchers.IO) {
+    val query = buildString {
+        append("?limit=").append(limit)
+        if (!before.isNullOrBlank()) append("&before=").append(before)
+    }
+    val json = execute("GET", "/api/chats/$chatId/messages$query", token = token)
+    val arr = json.optJSONArray("messages") ?: JSONArray()
+    val list = mutableListOf<ChatMessage>()
+    for (i in 0 until arr.length()) {
+        val item = arr.optJSONObject(i) ?: continue
+        list.add(parseMessage(item))
+    }
+    ChatMessagesPage(
+        chat = parseChat(json.optJSONObject("chat") ?: JSONObject()),
+        messages = list,
+        reads = parseReads(json),
+        hasMore = json.optBoolean("hasMore", false),
+    )
+}
+
+suspend fun FcApi.fetchPinnedMessages(token: String, chatId: String): List<ChatMessage> =
+    withContext(Dispatchers.IO) {
+        val arr = execute("GET", "/api/chats/$chatId/pinned", token = token).optJSONArray("messages") ?: JSONArray()
+        val list = mutableListOf<ChatMessage>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            list.add(parseMessage(item))
+        }
+        list
+    }
+
+suspend fun FcApi.sendMessage(
+    token: String,
+    chatId: String,
+    body: String,
+    clientId: String,
+    replyToId: String? = null,
+): ChatMessage = withContext(Dispatchers.IO) {
+    val payload = JSONObject().put("body", body).put("clientId", clientId)
+    if (!replyToId.isNullOrBlank()) payload.put("replyToId", replyToId)
+    messageFromResponse(execute("POST", "/api/chats/$chatId/messages", payload, token))
+}
+
+suspend fun FcApi.reactMessage(token: String, messageId: String, emoji: String): ChatMessage =
+    withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("emoji", emoji)
+        messageFromResponse(execute("POST", "/api/messages/$messageId/reactions", payload, token))
+    }
+
+suspend fun FcApi.setMessagePinned(token: String, messageId: String, pinned: Boolean): ChatMessage =
+    withContext(Dispatchers.IO) {
+        val method = if (pinned) "POST" else "DELETE"
+        messageFromResponse(execute(method, "/api/messages/$messageId/pin", token = token))
+    }
+
+suspend fun FcApi.deleteMessage(token: String, messageId: String) {
+    withContext(Dispatchers.IO) {
+        execute("DELETE", "/api/messages/$messageId", token = token)
+    }
+}
 
 suspend fun FcApi.fetchChats(token: String): List<ChatItem> = withContext(Dispatchers.IO) {
     val arr = execute("GET", "/api/chats", token = token).optJSONArray("chats") ?: JSONArray()
