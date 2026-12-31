@@ -60,6 +60,9 @@ data class Story(
     val createdAt: Long,
     val viewed: Boolean,
     val mine: Boolean,
+    val viewsCount: Int = 0,
+    val expiresAt: Long = 0L,
+    val reactions: List<ChatReaction> = emptyList(),
 )
 
 data class FolderRule(
@@ -119,9 +122,14 @@ data class ChatPollOption(
 )
 
 data class ChatPoll(
+    val id: String = "",
     val question: String,
     val totalVotes: Int,
     val options: List<ChatPollOption>,
+    val anonymous: Boolean = true,
+    val multipleChoice: Boolean = false,
+    val closed: Boolean = false,
+    val correctOptionId: String? = null,
 )
 
 data class ChatMessage(
@@ -189,7 +197,7 @@ private fun parsePeer(json: JSONObject?): ChatPeer? {
     )
 }
 
-private fun parseChat(json: JSONObject): ChatItem = ChatItem(
+internal fun parseChat(json: JSONObject): ChatItem = ChatItem(
     id = json.optString("id"),
     kind = json.optString("kind", "direct"),
     name = json.str("name") ?: "",
@@ -221,7 +229,7 @@ private fun parseStoryMedia(json: JSONObject?): StoryMedia? {
     )
 }
 
-private fun parseStory(json: JSONObject): Story {
+internal fun parseStory(json: JSONObject): Story {
     val items = mutableListOf<StorySlideItem>()
     val arr = json.optJSONArray("items")
     if (arr != null) {
@@ -247,6 +255,9 @@ private fun parseStory(json: JSONObject): Story {
         createdAt = json.optLong("createdAt", 0L),
         viewed = json.optBoolean("viewed", false),
         mine = json.optBoolean("mine", false),
+        viewsCount = json.optInt("viewsCount", 0),
+        expiresAt = json.optLong("expiresAt", 0L),
+        reactions = parseReactions(json),
     )
 }
 
@@ -275,7 +286,7 @@ private fun ruleJson(rule: String): JSONObject = when (rule) {
     else -> JSONObject().put("kind", "direct")
 }
 
-private fun chatFromResponse(json: JSONObject): ChatItem =
+internal fun chatFromResponse(json: JSONObject): ChatItem =
     parseChat(json.optJSONObject("chat") ?: JSONObject())
 
 private fun parseMedia(json: JSONObject?): ChatMedia? {
@@ -351,9 +362,14 @@ fun parsePoll(json: JSONObject?): ChatPoll? {
         }
     }
     return ChatPoll(
+        id = json.optString("id"),
         question = json.optString("question"),
         totalVotes = json.optInt("totalVotes", 0),
         options = options,
+        anonymous = json.optBoolean("anonymous", true),
+        multipleChoice = json.optBoolean("multipleChoice", false),
+        closed = json.optBoolean("closed", false),
+        correctOptionId = json.str("correctOptionId"),
     )
 }
 

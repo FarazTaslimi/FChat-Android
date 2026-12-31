@@ -4,6 +4,7 @@ import com.fchat.mobile.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -122,6 +123,33 @@ object FcApi {
                     }
                 }
             }
+            throw FcException("network", e.message ?: "Network error")
+        }
+    }
+
+    /** Uploads raw file bytes to a presigned URL (or the /api/media/upload path). */
+    internal fun uploadBytes(url: String, headers: JSONObject?, bytes: ByteArray, mimeType: String) {
+        val full = if (url.startsWith("http://") || url.startsWith("https://")) url else baseUrl + url.removePrefix("/")
+        var contentType = mimeType.ifBlank { "application/octet-stream" }
+        val builder = Request.Builder().url(full)
+        headers?.keys()?.forEach { key ->
+            val value = headers.optString(key)
+            if (key.equals("Content-Type", true)) contentType = value
+            builder.header(key, value)
+        }
+        val sameHost = runCatching { java.net.URI(full).host == java.net.URI(baseUrl).host }.getOrDefault(false)
+        if (sameHost) {
+            builder.header("X-API-Key", BuildConfig.FCHAT_API_KEY)
+            builder.header("X-Client-Source", BuildConfig.FCHAT_API_SOURCE)
+        }
+        builder.put(bytes.toRequestBody(contentType.toMediaTypeOrNull()))
+        try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw FcException(null, "Upload failed (HTTP ${response.code})", status = response.code)
+                }
+            }
+        } catch (e: IOException) {
             throw FcException("network", e.message ?: "Network error")
         }
     }

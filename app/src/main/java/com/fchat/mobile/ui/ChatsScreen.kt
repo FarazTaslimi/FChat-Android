@@ -1,5 +1,13 @@
 package com.fchat.mobile.ui
 
+import com.fchat.mobile.data.deleteStory
+import com.fchat.mobile.data.endCall
+import com.fchat.mobile.data.leaveCall
+import com.fchat.mobile.data.joinCall
+import com.fchat.mobile.data.startCall
+import com.fchat.mobile.data.parseCallInfo
+import com.fchat.mobile.data.CallInfo
+import org.json.JSONObject
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
@@ -472,6 +480,7 @@ fun FChatChatsScreen(
     onSwitchAccount: (StoredAccount) -> Unit,
 ) {
     val t = remember(lang) { chatStrings(lang) }
+    val uiFont = remember(lang) { appFont(lang) }
     val scope = rememberCoroutineScope()
 
     var chats by remember { mutableStateOf<List<ChatItem>>(emptyList()) }
@@ -496,6 +505,12 @@ fun FChatChatsScreen(
     var viewerGroup by remember { mutableStateOf<StoryGroup?>(null) }
     var likedStoryIds by remember { mutableStateOf(setOf<String>()) }
     var sheetOpen by remember { mutableStateOf(false) }
+    var chatMenu by remember { mutableStateOf<ChatItem?>(null) }
+    var chatMenuAnchor by remember { mutableStateOf(Offset.Zero) }
+    var infoChat by remember { mutableStateOf<ChatItem?>(null) }
+    var storyEditorOpen by remember { mutableStateOf(false) }
+    var callInfo by remember { mutableStateOf<CallInfo?>(null) }
+    var incomingCall by remember { mutableStateOf<CallInfo?>(null) }
     var sheetChat by remember { mutableStateOf<ChatItem?>(null) }
     var sheetFolder by remember { mutableStateOf<ChatFolder?>(null) }
     var dialog by remember { mutableStateOf<ChatsDialog?>(null) }
@@ -535,12 +550,14 @@ fun FChatChatsScreen(
         sheetOpen = false
     }
 
-    fun openChatSheet(chat: ChatItem) {
+    fun openChatSheet(chat: ChatItem, anchor: Offset = Offset.Zero) {
         accountMenuOpen = false
         moreMenuOpen = false
-        sheetChat = chat
+        sheetChat = null
         sheetFolder = null
-        sheetOpen = true
+        sheetOpen = false
+        chatMenu = chat
+        chatMenuAnchor = anchor
     }
 
     fun openFolderSheet(folder: ChatFolder) {
@@ -859,6 +876,18 @@ fun FChatChatsScreen(
         val realtime = RealtimeClient(token) { raw ->
             lastRealtimeEvent = raw
             realtimeSeq += 1
+            if (raw.isNotBlank()) {
+                val evt = runCatching { JSONObject(raw) }.getOrNull()
+                val type = evt?.optString("type") ?: ""
+                if (type == "call.incoming") {
+                    val c = evt?.optJSONObject("call")?.let { parseCallInfo(it) }
+                    if (c != null && c.status == "active" && c.creatorId != me?.id && callInfo == null) incomingCall = c
+                } else if (type == "call.ended" || type == "call.cancelled") {
+                    val cid = evt?.optString("callId") ?: ""
+                    if (callInfo != null && (cid.isBlank() || callInfo?.id == cid)) callInfo = null
+                    if (incomingCall != null && (cid.isBlank() || incomingCall?.id == cid)) incomingCall = null
+                }
+            }
             if (raw.isNotBlank() && !raw.contains("\"typing\"")) {
                 scope.launch { loadData(false) }
             }
@@ -963,19 +992,24 @@ fun FChatChatsScreen(
                             token = token,
                             lang = lang,
                             chat = openChat,
+                            chats = chats,
                             me = me,
                             t = t,
                             realtime = realtimeRef,
                             realtimeEvent = lastRealtimeEvent,
                             realtimeSeq = realtimeSeq,
                             onBack = { activeChat = null },
-                            onMore = { openChatSheet(openChat) },
                             onRead = {
                                 chats = chats.map { if (it.id == openChat.id) it.copy(unreadCount = 0) else it }
                                 if (activeChat?.id == openChat.id) activeChat = openChat.copy(unreadCount = 0)
                             },
                             onToast = { message -> showToast(message) },
                             onSignOut = onSignOut,
+                            onChatUpdated = { updated -> replaceChat(updated) },
+                            onLeft = {
+                                activeChat = null
+                                scope.launch { loadData(false) }
+                            },
                         )
                     } else {
                     Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -1020,7 +1054,7 @@ fun FChatChatsScreen(
                             groups = otherStoryGroups,
                             t = t,
                             onOpen = { group -> openStory(group) },
-                            onAdd = { showToast(t.storyAddLater) },
+                            onAdd = { storyEditorOpen = true },
                         )
                         Spacer(Modifier.height(12.dp))
                         FilterStrip(
@@ -1085,7 +1119,7 @@ fun FChatChatsScreen(
                                             selected = index == 0 && normalizedQuery.isEmpty(),
                                             t = t,
                                             onClick = { activeChat = chat },
-                                            onLongClick = { openChatSheet(chat) },
+                                            onLongClick = { anchor -> openChatSheet(chat, anchor) },
                                         )
                                     }
                                 }
@@ -1533,9 +1567,140 @@ fun FChatChatsScreen(
                                 onView = { storyId -> markStoryViewed(storyId) },
                                 onLike = { storyId -> likeStory(storyId) },
                                 onReply = replyToStory,
+                                onDelete = { storyId ->
+                                    scope.launch {
+                                        try {
+                                            FcApi.deleteStory(token, storyId)
+                                            showToast(t.storyDeleted)
+                                            viewerVisible = false
+                                            runCatching { FcApi.fetchStories(token) }.getOrNull()?.let { stories = it }
+                                        } catch (e: FcException) {
+                                            handleActionError(e)
+                                        }
+                                    }
+                                },
                                 onToast = { message -> showToast(message) },
                             )
                         }
+                    }
+
+                    // Wide anchored chat context menu.
+                    val menuChat = chatMenu
+                    if (menuChat != null) {
+                        AnchoredPopup(anchor = chatMenuAnchor, onDismiss = { chatMenu = null }) { dismiss ->
+                            WideChatMenu(
+                                chat = menuChat,
+                                t = t,
+                                font = uiFont,
+                                onDismiss = { chatMenu = null },
+                                onOpen = { dismiss(); activeChat = menuChat },
+                                onInfo = { dismiss(); infoChat = menuChat },
+                                onPin = { dismiss(); togglePin(menuChat) },
+                                onMute = { dismiss(); toggleMute(menuChat) },
+                                onRead = { dismiss(); toggleRead(menuChat) },
+                                onArchive = { dismiss(); toggleArchive(menuChat) },
+                                onLeaveOrDelete = {
+                                    dismiss()
+                                    openDialog(if (menuChat.isOwner) ChatsDialog.DeleteChat(menuChat) else ChatsDialog.LeaveChat(menuChat))
+                                },
+                                canDelete = menuChat.isOwner,
+                            )
+                        }
+                    }
+
+                    // Story editor.
+                    if (storyEditorOpen) {
+                        StoryEditorScreen(
+                            token = token,
+                            t = t,
+                            font = uiFont,
+                            onDismiss = { storyEditorOpen = false },
+                            onPosted = { _ ->
+                                storyEditorOpen = false
+                                scope.launch {
+                                    runCatching { FcApi.fetchStories(token) }.getOrNull()?.let { stories = it }
+                                }
+                            },
+                            onToast = { message -> showToast(message) },
+                        )
+                    }
+
+                    // Chat info.
+                    val infoTarget = infoChat
+                    if (infoTarget != null) {
+                        ChatInfoPanel(
+                            token = token,
+                            chat = chats.firstOrNull { it.id == infoTarget.id } ?: infoTarget,
+                            me = me,
+                            t = t,
+                            font = uiFont,
+                            onDismiss = { infoChat = null },
+                            onChatUpdated = { updated -> replaceChat(updated) },
+                            onStartCall = { kind ->
+                                infoChat = null
+                                scope.launch {
+                                    try {
+                                        val started = FcApi.startCall(token, chatId = infoTarget.id, kind = kind)
+                                        callInfo = runCatching { FcApi.joinCall(token, started.id) }.getOrDefault(started)
+                                    } catch (e: FcException) {
+                                        handleActionError(e)
+                                    }
+                                }
+                            },
+                            onSearch = {
+                                infoChat = null
+                                activeChat = infoTarget
+                            },
+                            onToast = { message -> showToast(message) },
+                            onRemoved = {
+                                infoChat = null
+                                if (activeChat?.id == infoTarget.id) activeChat = null
+                                scope.launch { loadData(false) }
+                            },
+                        )
+                    }
+
+                    // Active call page.
+                    val liveCall = callInfo
+                    if (liveCall != null) {
+                        CallOverlay(
+                            token = token,
+                            initial = liveCall,
+                            me = me,
+                            realtime = realtimeRef,
+                            t = t,
+                            font = uiFont,
+                            chatName = liveCall.title ?: chats.firstOrNull { it.id == liveCall.chatId }?.name ?: t.navCalls,
+                            onEnded = { callInfo = null },
+                            onToast = { message -> showToast(message) },
+                        )
+                    }
+
+                    // Incoming call card while on the chat list.
+                    val ring = incomingCall
+                    if (ring != null && callInfo == null && activeChat == null && !storyEditorOpen) {
+                        IncomingCallCard(
+                            call = ring,
+                            t = t,
+                            font = uiFont,
+                            onDecline = {
+                                scope.launch {
+                                    runCatching { FcApi.leaveCall(token, ring.id) }
+                                    incomingCall = null
+                                }
+                            },
+                            onAccept = {
+                                scope.launch {
+                                    try {
+                                        val joined = FcApi.joinCall(token, ring.id)
+                                        incomingCall = null
+                                        callInfo = joined
+                                    } catch (e: FcException) {
+                                        handleActionError(e)
+                                    }
+                                }
+                            },
+                        )
                     }
                 }
             }

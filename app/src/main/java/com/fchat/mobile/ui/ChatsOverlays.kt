@@ -1,6 +1,8 @@
 package com.fchat.mobile.ui
 
 import android.app.Activity
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
@@ -111,6 +113,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
+import androidx.compose.ui.viewinterop.AndroidView
+import com.fchat.mobile.data.MediaDownloader
 import coil.compose.AsyncImage
 import com.fchat.mobile.R
 import com.fchat.mobile.data.ChatFolder
@@ -318,6 +322,7 @@ internal fun StoryViewer(
     onView: (String) -> Unit,
     onLike: (String) -> Unit,
     onReply: suspend (String, String) -> Boolean,
+    onDelete: (String) -> Unit,
     onToast: (String) -> Unit,
 ) {
     val slides = remember(group) { buildSlides(group) }
@@ -405,13 +410,28 @@ internal fun StoryViewer(
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (isVideo) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Image(
-                    painter = painterResource(R.drawable.ic_play),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(Color(0xCCFFFFFF)),
-                    modifier = Modifier.size(96.dp),
+            if (!storyUrl.isNullOrBlank()) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setVideoPath(MediaDownloader.absolute(storyUrl))
+                            setOnPreparedListener { mp -> mp.isLooping = true; start() }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_play),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(Color(0xCCFFFFFF)),
+                        modifier = Modifier.size(96.dp),
+                    )
+                }
             }
         } else {
             Box(
@@ -548,6 +568,23 @@ internal fun StoryViewer(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Text(text = formatStoryAge(story?.createdAt), color = Color(0xADFFFFFF), fontSize = 11.5.sp)
+                }
+                if (story?.mine == true) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x590A0C18))
+                            .clickable { onDelete(story.id) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_trash),
+                            contentDescription = t.storyDelete,
+                            colorFilter = ColorFilter.tint(Color.White),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier

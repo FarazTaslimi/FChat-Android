@@ -93,6 +93,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -765,8 +767,9 @@ internal fun ChatCard(
     selected: Boolean,
     t: ChatStrings,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (Offset) -> Unit,
 ) {
+    var cardPos by remember { mutableStateOf(Offset.Zero) }
     val shape = RoundedCornerShape(16.dp)
     val height = if (selected) 64.dp else 62.dp
     val bg = if (selected) {
@@ -781,7 +784,13 @@ internal fun ChatCard(
             .clip(shape)
             .background(bg)
             .border(1.dp, if (selected) Color(0x59A07CFF) else Color(0x12FFFFFF), shape)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .onGloballyPositioned { cardPos = it.positionInWindow() }
+            .pointerInput(chat.id) {
+                detectTapGestures(
+                    onTap = { onClick() },
+                    onLongPress = { local -> onLongClick(cardPos + local) },
+                )
+            }
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {

@@ -63,6 +63,19 @@ class RealtimeClient(private val token: String, private val onEvent: (String) ->
         socket = client.newWebSocket(request, listener)
     }
 
+    /** Sends any JSON text event on the realtime socket. */
+    fun sendRaw(payload: String) {
+        if (closed) return
+        socket?.send(payload)
+    }
+
+    /** Relays a call signaling payload to the other call participants. */
+    fun sendCallSignal(callId: String, targetUserId: String?, payload: JSONObject) {
+        val obj = JSONObject().put("type", "call.signal").put("callId", callId).put("payload", payload)
+        if (!targetUserId.isNullOrBlank()) obj.put("targetUserId", targetUserId)
+        sendRaw(obj.toString())
+    }
+
     /** Tells the server that this user is typing in [chatId]. */
     fun sendTyping(chatId: String) {
         if (closed) return
