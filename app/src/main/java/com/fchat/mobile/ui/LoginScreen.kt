@@ -1,6 +1,7 @@
 package com.fchat.mobile.ui
 
 import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -77,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.fchat.mobile.R
 import com.fchat.mobile.data.FcApi
+import com.fchat.mobile.data.StoredAccount
 import com.fchat.mobile.data.FcException
 import com.fchat.mobile.data.Prefs
 import kotlinx.coroutines.delay
@@ -102,7 +104,12 @@ fun FChatLoginApp() {
     val rtl = lang == "fa"
     val scope = rememberCoroutineScope()
 
-    var step by remember { mutableStateOf(if (prefs.token.isNullOrBlank()) Step.Email else Step.Loading) }
+    var step by remember { mutableStateOf(if (prefs.token.isNullOrBlank()) Step.Email else Step.Done) }
+    var addingAccount by remember { mutableStateOf(false) }
+    var pendingToken by remember { mutableStateOf<String?>(null) }
+    var pendingEmail by remember { mutableStateOf<String?>(null) }
+    var pendingName by remember { mutableStateOf<String?>(null) }
+    var accounts by remember { mutableStateOf(prefs.accounts()) }
     var email by remember { mutableStateOf(prefs.email ?: "") }
     var password by remember { mutableStateOf("") }
     var passwordNeeded by remember { mutableStateOf(false) }
@@ -143,6 +150,53 @@ fun FChatLoginApp() {
         }
     }
 
+    fun finishAddAccount() {
+        val newToken = pendingToken ?: return
+        val newEmail = pendingEmail ?: email
+        prefs.addAccount(newToken, newEmail, pendingName)
+        token = newToken
+        userEmail = newEmail
+        userName = pendingName
+        accounts = prefs.accounts()
+        addingAccount = false
+        pendingToken = null
+        pendingEmail = null
+        pendingName = null
+        error = null
+        step = Step.Done
+    }
+
+    fun startAddAccount() {
+        if (busy) return
+        addingAccount = true
+        pendingToken = null
+        pendingEmail = null
+        pendingName = null
+        email = ""
+        password = ""
+        code = ""
+        name = ""
+        passwordNeeded = false
+        cooldown = 0
+        error = null
+        step = Step.Email
+    }
+
+    fun cancelAddAccount() {
+        if (busy) return
+        addingAccount = false
+        pendingToken = null
+        pendingEmail = null
+        pendingName = null
+        password = ""
+        code = ""
+        passwordNeeded = false
+        cooldown = 0
+        error = null
+        email = userEmail ?: ""
+        step = if (token.isNullOrBlank()) Step.Email else Step.Done
+    }
+
     fun startWithEmail() {
         val clean = email.trim()
         if (busy) return
@@ -166,7 +220,7 @@ fun FChatLoginApp() {
                 passwordNeeded = false
                 step = Step.Code
                 cooldown = 60
-                prefs.email = clean
+                if (!addingAccount) prefs.email = clean
             } catch (e: FcException) {
                 error = authError(e)
             } finally {
@@ -224,17 +278,28 @@ fun FChatLoginApp() {
             error = null
             try {
                 val result = FcApi.verify(email, cleanCode)
-                token = result.token
-                userEmail = result.user.email ?: email
-                userName = result.user.displayName
-                prefs.token = result.token
-                prefs.email = userEmail
-                prefs.displayName = userName
-                if (result.user.displayName.isNullOrBlank()) {
-                    name = ""
-                    step = Step.Name
+                if (addingAccount) {
+                    pendingToken = result.token
+                    pendingEmail = result.user.email ?: email
+                    pendingName = result.user.displayName
+                    if (result.user.displayName.isNullOrBlank()) {
+                        name = ""
+                        step = Step.Name
+                    } else {
+                        finishAddAccount()
+                    }
                 } else {
-                    step = Step.Done
+                    token = result.token
+                    userEmail = result.user.email ?: email
+                    userName = result.user.displayName
+                    prefs.addAccount(result.token, userEmail.orEmpty(), userName)
+                    accounts = prefs.accounts()
+                    if (result.user.displayName.isNullOrBlank()) {
+                        name = ""
+                        step = Step.Name
+                    } else {
+                        step = Step.Done
+                    }
                 }
             } catch (e: FcException) {
                 error = authError(e)
@@ -245,7 +310,8 @@ fun FChatLoginApp() {
     }
 
     fun saveName() {
-        val currentToken = token ?: return
+        val currentToken = if (addingAccount) pendingToken else token
+        if (currentToken == null) return
         val clean = name.trim()
         if (busy) return
         if (clean.length < 2) {
@@ -257,9 +323,16 @@ fun FChatLoginApp() {
             error = null
             try {
                 val user = FcApi.setDisplayName(currentToken, clean)
-                userName = user.displayName ?: clean
-                prefs.displayName = userName
-                step = Step.Done
+                val savedName = user.displayName ?: clean
+                if (addingAccount) {
+                    pendingName = savedName
+                    finishAddAccount()
+                } else {
+                    userName = savedName
+                    prefs.addAccount(currentToken, userEmail ?: prefs.email.orEmpty(), savedName)
+                    accounts = prefs.accounts()
+                    step = Step.Done
+                }
             } catch (e: FcException) {
                 error = when (e.code) {
                     "network" -> t.networkError
@@ -285,35 +358,31 @@ fun FChatLoginApp() {
             password = ""
             code = ""
             prefs.clearSession()
+            accounts = prefs.accounts()
+            addingAccount = false
+            pendingToken = null
+            pendingEmail = null
+            pendingName = null
             step = Step.Email
             busy = false
         }
     }
 
-    // Restore a saved session from the backend when the app opens.
+    // Open saved accounts right away from app data. No account check on startup.
     LaunchedEffect(Unit) {
         val saved = prefs.token
         if (!saved.isNullOrBlank()) {
-            try {
-                val user = FcApi.me(saved)
-                token = saved
-                userEmail = user.email ?: prefs.email
-                userName = user.displayName
-                step = if (user.displayName.isNullOrBlank()) Step.Name else Step.Done
-            } catch (e: FcException) {
-                if (e.code == "network") {
-                    token = saved
-                    userEmail = prefs.email
-                    userName = prefs.displayName
-                    step = if (userName.isNullOrBlank()) Step.Email else Step.Done
-                } else {
-                    prefs.clearSession()
-                    token = null
-                    step = Step.Email
-                }
-            }
+            token = saved
+            userEmail = prefs.email
+            userName = prefs.displayName
+            accounts = prefs.accounts()
+            step = Step.Done
+        } else {
+            step = Step.Email
         }
     }
+
+    BackHandler(enabled = addingAccount) { cancelAddAccount() }
 
     LaunchedEffect(cooldown) {
         if (cooldown > 0) {
@@ -336,14 +405,26 @@ fun FChatLoginApp() {
         LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = appFont(lang)),
     ) {
-        if (step == Step.Done && !token.isNullOrBlank()) {
+        if (step == Step.Done && !token.isNullOrBlank() && !addingAccount) {
             FChatChatsScreen(
                 token = token.orEmpty(),
                 lang = lang,
                 displayName = userName,
                 email = userEmail,
                 prefs = prefs,
+                accounts = accounts,
                 onSignOut = { signOut() },
+                onAddAccount = { startAddAccount() },
+                onSwitchAccount = { account ->
+                    if (prefs.switchAccount(account)) {
+                        token = prefs.token
+                        userEmail = prefs.email
+                        userName = prefs.displayName
+                        accounts = prefs.accounts()
+                        addingAccount = false
+                        step = Step.Done
+                    }
+                },
             )
         } else {
         Box(
@@ -384,10 +465,16 @@ fun FChatLoginApp() {
                     verticalArrangement = Arrangement.Center,
                 ) {
                     if (wide) {
-                        Box(
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterEnd,
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
+                            if (addingAccount) {
+                                BackPill(t.back, palette) { cancelAddAccount() }
+                            } else {
+                                Spacer(Modifier.width(1.dp))
+                            }
                             TogglesRow(lang, dark, palette, s, onLangChange = { newLang ->
                                 lang = newLang
                                 prefs.lang = newLang
@@ -445,10 +532,16 @@ fun FChatLoginApp() {
                             modifier = Modifier.width(formWidth),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.CenterEnd,
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
+                                if (addingAccount) {
+                                    BackPill(t.back, palette) { cancelAddAccount() }
+                                } else {
+                                    Spacer(Modifier.width(1.dp))
+                                }
                                 TogglesRow(lang, dark, palette, s, onLangChange = { newLang ->
                                     lang = newLang
                                     prefs.lang = newLang
@@ -492,6 +585,23 @@ fun FChatLoginApp() {
             }
         }
         }
+    }
+}
+
+@Composable
+private fun BackPill(text: String, palette: Palette, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(palette.fieldBg)
+            .border(1.dp, palette.fieldBorder, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        IconImage(R.drawable.ic_chevron_left, palette.text, 16.dp)
+        Text(text = text, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 

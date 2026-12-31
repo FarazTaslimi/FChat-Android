@@ -119,6 +119,9 @@ data class ChatStrings(
     val noMessagesChat: String,
     val replyingTo: String,
     val fileExpired: String,
+    val offline: String,
+    val updating: String,
+    val connected: String,
 )
 
 private val EnglishChats = ChatStrings(
@@ -240,6 +243,9 @@ private val EnglishChats = ChatStrings(
     noMessagesChat = "No messages yet. Say hello!",
     replyingTo = "Replying to",
     fileExpired = "File expired",
+    offline = "Offline",
+    updating = "Updating",
+    connected = "Connected",
 )
 
 private val PersianChats = ChatStrings(
@@ -361,6 +367,9 @@ private val PersianChats = ChatStrings(
     noMessagesChat = "هنوز پیامی نیست. سلام کن!",
     replyingTo = "پاسخ به",
     fileExpired = "فایل منقضی شد",
+    offline = "آفلاین",
+    updating = "در حال به‌روزرسانی",
+    connected = "وصل شد",
 )
 
 fun chatStrings(lang: String): ChatStrings = if (lang == "fa") PersianChats else EnglishChats

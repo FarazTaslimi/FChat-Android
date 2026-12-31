@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -121,6 +122,7 @@ import com.fchat.mobile.data.FcUser
 import com.fchat.mobile.data.Prefs
 import com.fchat.mobile.data.RealtimeClient
 import com.fchat.mobile.data.Story
+import com.fchat.mobile.data.StoredAccount
 import com.fchat.mobile.data.StorySlideItem
 import com.fchat.mobile.data.createChat
 import com.fchat.mobile.data.createFolder
@@ -203,7 +205,14 @@ internal fun ChatBackground(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun BrandLogo(modifier: Modifier = Modifier) {
+internal fun BrandLogo(modifier: Modifier = Modifier, state: ConnState = ConnState.Connected) {
+    val transition = rememberInfiniteTransition(label = "brandBlink")
+    val blink by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(620, easing = LinearEasing), RepeatMode.Reverse),
+        label = "brandBlinkAlpha",
+    )
     Canvas(modifier.size(width = 52.dp, height = 34.dp)) {
         val w = size.width
         val h = size.height
@@ -213,13 +222,25 @@ internal fun BrandLogo(modifier: Modifier = Modifier) {
             cubicTo(w * (26.2f / 64f), h * (11.2f / 40f), w * (28f / 64f), h * (22.5f / 40f), w * (33.7f / 64f), h * (29.4f / 40f))
             cubicTo(w * (38.9f / 64f), h * (35.7f / 40f), w * (46.6f / 64f), h * (33.8f / 40f), w * (54.8f / 64f), h * (14.2f / 40f))
         }
-        drawPath(
-            path = path,
-            brush = Brush.linearGradient(
+        val brush = when (state) {
+            ConnState.Offline -> SolidColor(Color(0xFFFF4D5E))
+            ConnState.Updating -> Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFFFE45C).copy(alpha = blink),
+                    Color(0xFF2FE36C).copy(alpha = blink),
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(w, h),
+            )
+            ConnState.Connected -> Brush.linearGradient(
                 colors = listOf(Color(0xFF8B5CF6), Color(0xFF3B82F6)),
                 start = Offset(0f, 0f),
                 end = Offset(w, h),
-            ),
+            )
+        }
+        drawPath(
+            path = path,
+            brush = brush,
             style = Stroke(width = 9.6f / 64f * w, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
@@ -362,6 +383,7 @@ internal fun TopBar(
     query: String,
     accountMenuOpen: Boolean,
     hasNotifDot: Boolean,
+    connState: ConnState,
     t: ChatStrings,
     onQueryChange: (String) -> Unit,
     onOpenSearch: () -> Unit,
@@ -400,7 +422,7 @@ internal fun TopBar(
         }
     }
 
-    Box(modifier = modifier.height(44.dp)) {
+    Box(modifier = modifier.height(54.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = contentAlpha },
             verticalAlignment = Alignment.CenterVertically,
@@ -410,10 +432,34 @@ internal fun TopBar(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = !searching, onClick = onBrandClick)
-                    .padding(top = 2.dp, bottom = 2.dp, end = 4.dp),
+                    .padding(top = 1.dp, bottom = 1.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BrandLogo(Modifier.offset(x = (-3).dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(52.dp),
+                ) {
+                    val statusText = when (connState) {
+                        ConnState.Offline -> t.offline
+                        ConnState.Updating -> t.updating
+                        ConnState.Connected -> t.connected
+                    }
+                    val statusColor = when (connState) {
+                        ConnState.Offline -> Color(0xFFFF5A6E)
+                        ConnState.Updating -> Color(0xFFB7E86A)
+                        ConnState.Connected -> ChatColors.Accent
+                    }
+                    Text(
+                        text = statusText,
+                        color = statusColor,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.height(11.dp).fillMaxWidth(),
+                    )
+                    BrandLogo(state = connState)
+                }
                 Text(
                     text = "FChat",
                     color = Color(0xFFF7F5FF),
@@ -995,9 +1041,11 @@ internal fun AccountMenuCard(
     me: FcUser?,
     displayName: String?,
     email: String?,
+    accounts: List<StoredAccount>,
     t: ChatStrings,
     onCurrent: () -> Unit,
     onAddAccount: () -> Unit,
+    onSwitchAccount: (StoredAccount) -> Unit,
 ) {
     val name = me?.displayName?.takeIf { it.isNotBlank() }
         ?: displayName?.takeIf { it.isNotBlank() }
@@ -1064,6 +1112,52 @@ internal fun AccountMenuCard(
                 colorFilter = ColorFilter.tint(Color(0xFFA98CFF)),
                 modifier = Modifier.size(18.dp),
             )
+        }
+        val activeEmail = (me?.email ?: email).orEmpty()
+        accounts.filter {
+            activeEmail.isEmpty() || !it.email.equals(activeEmail, ignoreCase = true)
+        }.forEach { account ->
+            val accountName = account.displayName?.takeIf { it.isNotBlank() }
+                ?: account.email.ifBlank { "FChat" }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onSwitchAccount(account) }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(Color(0xFF8F5BFF), Color(0xFF5A45FF)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = initials(accountName), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = accountName,
+                        color = Color(0xFFE9E7FA),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (account.email.isNotBlank() && account.email != accountName) {
+                        Text(
+                            text = account.email,
+                            color = Color(0xFF9798BA),
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
         Row(
             modifier = Modifier

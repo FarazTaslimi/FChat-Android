@@ -114,6 +114,7 @@ import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.fchat.mobile.R
 import com.fchat.mobile.data.ChatFolder
+import com.fchat.mobile.data.ApiCache
 import com.fchat.mobile.data.ChatItem
 import com.fchat.mobile.data.FcApi
 import com.fchat.mobile.data.FcException
@@ -122,6 +123,7 @@ import com.fchat.mobile.data.Prefs
 import com.fchat.mobile.data.RealtimeClient
 import com.fchat.mobile.data.Story
 import com.fchat.mobile.data.StorySlideItem
+import com.fchat.mobile.data.StoredAccount
 import com.fchat.mobile.data.createChat
 import com.fchat.mobile.data.createFolder
 import com.fchat.mobile.data.deleteChat
@@ -146,6 +148,8 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.min
+
+internal enum class ConnState { Offline, Updating, Connected }
 
 internal const val StoryDurationMs = 4500L
 internal const val ChatWideBreakpointDp = 760f
@@ -462,7 +466,10 @@ fun FChatChatsScreen(
     displayName: String?,
     email: String?,
     prefs: Prefs,
+    accounts: List<StoredAccount>,
     onSignOut: () -> Unit,
+    onAddAccount: () -> Unit,
+    onSwitchAccount: (StoredAccount) -> Unit,
 ) {
     val t = remember(lang) { chatStrings(lang) }
     val scope = rememberCoroutineScope()
@@ -472,6 +479,7 @@ fun FChatChatsScreen(
     var folders by remember { mutableStateOf<List<ChatFolder>>(emptyList()) }
     var me by remember { mutableStateOf<FcUser?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var connState by remember { mutableStateOf(if (ApiCache.isOnline()) ConnState.Updating else ConnState.Offline) }
     var error by remember { mutableStateOf<String?>(null) }
     var activeFolderId by remember { mutableStateOf<String?>(null) }
     var archivedOnly by remember { mutableStateOf(false) }
@@ -787,6 +795,9 @@ fun FChatChatsScreen(
     }
 
     suspend fun loadData(showSpinner: Boolean) {
+        val online = ApiCache.isOnline()
+        ApiCache.beginFetch()
+        connState = if (online) ConnState.Updating else ConnState.Offline
         if (showSpinner) {
             loading = true
             error = null
@@ -799,7 +810,7 @@ fun FChatChatsScreen(
             val open = activeChat
             if (open != null) activeChat = freshChats.firstOrNull { it.id == open.id }
             var freshFolders = runCatching { FcApi.fetchFolders(token) }.getOrElse { emptyList() }
-            if (freshFolders.isEmpty() && !prefs.foldersSeeded) {
+            if (freshFolders.isEmpty() && !prefs.foldersSeeded && ApiCache.isOnline()) {
                 freshFolders = seedFolders()
                 if (freshFolders.isEmpty()) {
                     freshFolders = runCatching { FcApi.fetchFolders(token) }.getOrElse { emptyList() }
@@ -821,14 +832,25 @@ fun FChatChatsScreen(
         } catch (e: Exception) {
             if (chats.isEmpty()) error = t.loadFailed
         } finally {
+            connState = if (ApiCache.isOnline() && !ApiCache.usedCache) ConnState.Connected else ConnState.Offline
             loading = false
         }
     }
 
     LaunchedEffect(token) {
+        chats = emptyList()
+        stories = emptyList()
+        folders = emptyList()
+        me = null
+        activeChat = null
+        activeFolderId = null
+        archivedOnly = false
+        query = ""
+        error = null
+        loading = true
         loadData(true)
         while (true) {
-            delay(25000)
+            delay(if (connState == ConnState.Offline) 4000 else 25000)
             loadData(false)
         }
     }
@@ -964,6 +986,7 @@ fun FChatChatsScreen(
                             query = query,
                             accountMenuOpen = accountMenuOpen,
                             hasNotifDot = notifEntries.isNotEmpty(),
+                            connState = connState,
                             t = t,
                             onQueryChange = { query = it },
                             onOpenSearch = {
@@ -1107,7 +1130,7 @@ fun FChatChatsScreen(
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .statusBarsPadding()
-                                    .padding(top = 54.dp, start = 16.dp)
+                                    .padding(top = 64.dp, start = 16.dp)
                                     .graphicsLayer {
                                         alpha = accountAlpha
                                         scaleX = accountScale
@@ -1120,13 +1143,18 @@ fun FChatChatsScreen(
                                     me = me,
                                     displayName = displayName,
                                     email = email,
+                                    accounts = accounts,
                                     t = t,
                                     onCurrent = {
                                         accountMenuOpen = false
                                     },
                                     onAddAccount = {
                                         accountMenuOpen = false
-                                        onSignOut()
+                                        onAddAccount()
+                                    },
+                                    onSwitchAccount = { account ->
+                                        accountMenuOpen = false
+                                        onSwitchAccount(account)
                                     },
                                 )
                             }
@@ -1164,7 +1192,7 @@ fun FChatChatsScreen(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .statusBarsPadding()
-                                    .padding(top = 54.dp, end = 14.dp)
+                                    .padding(top = 64.dp, end = 14.dp)
                                     .graphicsLayer {
                                         alpha = moreAlpha
                                         scaleX = moreScale

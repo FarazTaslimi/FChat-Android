@@ -58,6 +58,21 @@ object FcApi {
         body: JSONObject? = null,
         token: String? = null,
     ): JSONObject {
+        val cacheable = method == "GET"
+        if (!ApiCache.isOnline()) {
+            if (cacheable) {
+                val cached = ApiCache.read(token, path)
+                if (cached != null) {
+                    try {
+                        ApiCache.markCacheUsed()
+                        return JSONObject(cached)
+                    } catch (_: Exception) {
+                        // Ignore a broken cache file and report no connection.
+                    }
+                }
+            }
+            throw FcException("network", "Network error")
+        }
         val builder = Request.Builder()
             .url(baseUrl + path)
             .header("X-API-Key", BuildConfig.FCHAT_API_KEY)
@@ -90,11 +105,23 @@ object FcApi {
                         status = response.code,
                     )
                 }
+                if (cacheable && text.isNotBlank()) ApiCache.write(token, path, text)
                 return json
             }
         } catch (e: FcException) {
             throw e
         } catch (e: IOException) {
+            if (cacheable) {
+                val cached = ApiCache.read(token, path)
+                if (cached != null) {
+                    try {
+                        ApiCache.markCacheUsed()
+                        return JSONObject(cached)
+                    } catch (_: Exception) {
+                        // Ignore a broken cache file.
+                    }
+                }
+            }
             throw FcException("network", e.message ?: "Network error")
         }
     }

@@ -40,6 +40,7 @@ data class Strings(
     val logout: String,
     val nextNote: String,
     val checking: String,
+    val back: String,
 )
 
 private val English = Strings(
@@ -82,6 +83,7 @@ private val English = Strings(
     logout = "Sign out",
     nextNote = "Chat screens come next.",
     checking = "Checking your account…",
+    back = "Back",
 )
 
 private val Persian = Strings(
@@ -124,6 +126,7 @@ private val Persian = Strings(
     logout = "خروج",
     nextNote = "صفحه‌های چت در مرحله بعد اضافه می‌شوند.",
     checking = "در حال بررسی حساب…",
+    back = "بازگشت",
 )
 
 fun strings(lang: String): Strings = if (lang == "fa") Persian else English
