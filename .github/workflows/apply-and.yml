@@ -15,7 +15,7 @@ jobs:
 
       - name: Download patch
         run: |
-          curl -fsSL -o and.tgz "https://tmpfiles.org/dl/1798740654.a59bf43c56e97619/wDevAADYvQOM/and.tgz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o and.tgz "https://tmpfiles.org/dl/1798741140.b09582e5d0fa36ee/wteAA1DhpHrQ/and.tgz"
           tar -xzf and.tgz
           rm and.tgz .github/workflows/apply-and.yml
 
@@ -32,7 +32,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install Android platform
-        run: sdkmanager 'platforms;android-35' 'buile-tools;35.0.0'
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
 
       - uses: actions/setup-python@v5
         with:
@@ -57,7 +57,12 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          { grep -E "^e: |error:|FAILURE|What went wrong" -A 4 build.log || tail -n 150 build.log; } | head -n 240 > build-error.txt
+          if [ -f build.log ]; then
+            { grep -E "^e: |error:|FAILURE|What went wrong" -A 4 build.log || tail -n 150 build.log; } | head -n 240 > build-error.txt
+          else
+            echo "Download or setup failed before the build." > build-error.txt
+            git status --short >> build-error.txt
+          fi
           git add build-error.txt
           git commit -m "Android build error report"
           git push
