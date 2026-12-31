@@ -15,7 +15,7 @@ jobs:
 
       - name: Download patch
         run: |
-          curl -fsSL -o and.tgz "https://tmpfiles.org/dl/wgecAaOvPnNo/and.tgz"
+          curl -fsSL -o and.tgz "https://tmpfiles.org/dl/1798740318.3aa38a692d59a273/wgecAaOvPnNo/and.tgz"
           tar -xzf and.tgz
           rm and.tgz .github/workflows/apply-and.yml
 
