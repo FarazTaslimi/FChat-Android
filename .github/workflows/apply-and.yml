@@ -15,7 +15,7 @@ jobs:
 
       - name: Download patch
         run: |
-          curl -fsSL -o and.tgz "https://tmpfiles.org/dl/1798740318.3aa38a692d59a273/wgecAaOvPnNo/and.tgz"
+          curl -fsSL -o and.tgz "https://tmpfiles.org/dl/1798740654.a59bf43c56e97619/wDevAADYvQOM/and.tgz"
           tar -xzf and.tgz
           rm and.tgz .github/workflows/apply-and.yml
 
@@ -32,7 +32,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install Android platform
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: sdkmanager 'platforms;android-35' 'buile-tools;35.0.0'
 
       - uses: actions/setup-python@v5
         with:
