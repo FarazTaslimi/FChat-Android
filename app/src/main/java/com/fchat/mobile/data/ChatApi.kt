@@ -34,6 +34,16 @@ data class ChatItem(
     val pinnedAt: Long?,
     val peer: ChatPeer?,
     val avatarUrl: String?,
+    val username: String? = null,
+    val description: String? = null,
+    val rules: String? = null,
+    val slowModeSeconds: Int = 0,
+    val isForum: Boolean = false,
+    val joinApproval: Boolean = false,
+    val autoDeleteSeconds: Int = 0,
+    val notifyLevel: String = "all",
+    val permissions: List<String> = emptyList(),
+    val customTitle: String? = null,
 )
 
 data class StoryMedia(
@@ -151,6 +161,19 @@ data class ChatMessage(
     val preview: ChatLinkPreview?,
     val poll: ChatPoll?,
     val pending: Boolean = false,
+    val topicId: String? = null,
+    val silent: Boolean = false,
+    val expiresAt: Long? = null,
+    val editsCount: Int = 0,
+    val discussionMessageId: String? = null,
+    val inlineButtons: List<List<BotButton>> = emptyList(),
+    val isEncrypted: Boolean = false,
+)
+
+data class BotButton(
+    val text: String,
+    val callbackData: String? = null,
+    val url: String? = null,
 )
 
 data class ChatRead(
@@ -217,6 +240,19 @@ internal fun parseChat(json: JSONObject): ChatItem = ChatItem(
     pinnedAt = json.longOrNull("pinnedAt"),
     peer = parsePeer(json.optJSONObject("peer")),
     avatarUrl = json.str("avatarUrl"),
+    username = json.str("username"),
+    description = json.str("description"),
+    rules = json.str("rules"),
+    slowModeSeconds = json.optInt("slowModeSeconds", 0),
+    isForum = json.optBoolean("isForum", false),
+    joinApproval = json.optBoolean("joinApproval", false),
+    autoDeleteSeconds = json.optInt("autoDeleteSeconds", 0),
+    notifyLevel = json.str("notifyLevel") ?: "all",
+    permissions = buildList {
+        val pArr = json.optJSONArray("permissions")
+        if (pArr != null) for (i in 0 until pArr.length()) pArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+    },
+    customTitle = json.str("customTitle"),
 )
 
 private fun parseStoryMedia(json: JSONObject?): StoryMedia? {
@@ -391,7 +427,30 @@ fun parseMessage(json: JSONObject): ChatMessage = ChatMessage(
     forwardedFromId = json.str("forwardedFromId"),
     preview = parsePreview(json.optJSONObject("preview")),
     poll = parsePoll(json.optJSONObject("poll")),
+    topicId = json.str("topicId"),
+    silent = json.optBoolean("silent", false),
+    expiresAt = json.longOrNull("expiresAt"),
+    editsCount = json.optInt("editsCount", 0),
+    discussionMessageId = json.str("discussionMessageId"),
+    inlineButtons = parseInlineButtons(json.optJSONObject("replyMarkup")),
+    isEncrypted = json.has("e2ee") && !json.isNull("e2ee"),
 )
+
+private fun parseInlineButtons(markup: JSONObject?): List<List<BotButton>> {
+    val rows = markup?.optJSONArray("inline_keyboard") ?: return emptyList()
+    val result = mutableListOf<List<BotButton>>()
+    for (i in 0 until rows.length()) {
+        val rowArr = rows.optJSONArray(i) ?: continue
+        val row = mutableListOf<BotButton>()
+        for (j in 0 until rowArr.length()) {
+            val btn = rowArr.optJSONObject(j) ?: continue
+            val text = btn.str("text") ?: continue
+            row.add(BotButton(text = text, callbackData = btn.str("callback_data"), url = btn.str("url")))
+        }
+        if (row.isNotEmpty()) result.add(row)
+    }
+    return result
+}
 
 private fun parseReads(json: JSONObject): List<ChatRead> {
     val arr = json.optJSONArray("reads") ?: return emptyList()
@@ -411,10 +470,14 @@ suspend fun FcApi.fetchMessages(
     chatId: String,
     limit: Int = 50,
     before: String? = null,
+    after: String? = null,
+    topicId: String? = null,
 ): ChatMessagesPage = withContext(Dispatchers.IO) {
     val query = buildString {
         append("?limit=").append(limit)
         if (!before.isNullOrBlank()) append("&before=").append(before)
+        if (!after.isNullOrBlank()) append("&after=").append(after)
+        if (!topicId.isNullOrBlank()) append("&topicId=").append(topicId)
     }
     val json = execute("GET", "/api/chats/$chatId/messages$query", token = token)
     val arr = json.optJSONArray("messages") ?: JSONArray()
@@ -448,9 +511,13 @@ suspend fun FcApi.sendMessage(
     body: String,
     clientId: String,
     replyToId: String? = null,
+    topicId: String? = null,
+    silent: Boolean = false,
 ): ChatMessage = withContext(Dispatchers.IO) {
     val payload = JSONObject().put("body", body).put("clientId", clientId)
     if (!replyToId.isNullOrBlank()) payload.put("replyToId", replyToId)
+    if (!topicId.isNullOrBlank()) payload.put("topicId", topicId)
+    if (silent) payload.put("silent", true)
     messageFromResponse(execute("POST", "/api/chats/$chatId/messages", payload, token))
 }
 

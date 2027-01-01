@@ -13,7 +13,11 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /** Small WebSocket client. It calls [onEvent] with each server event as JSON text. */
-class RealtimeClient(private val token: String, private val onEvent: (String) -> Unit) {
+class RealtimeClient(
+    private val token: String,
+    private val onConnectionChanged: ((Boolean) -> Unit)? = null,
+    private val onEvent: (String) -> Unit,
+) {
     private val main = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
@@ -33,6 +37,7 @@ class RealtimeClient(private val token: String, private val onEvent: (String) ->
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             retry = 0
+            main.post { if (!closed) onConnectionChanged?.invoke(true) }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -40,10 +45,12 @@ class RealtimeClient(private val token: String, private val onEvent: (String) ->
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            main.post { if (!closed) onConnectionChanged?.invoke(false) }
             scheduleReconnect()
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            main.post { if (!closed) onConnectionChanged?.invoke(false) }
             if (code == 4001) {
                 main.post { if (!closed) onEvent("") }
                 return

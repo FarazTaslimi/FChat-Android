@@ -33,6 +33,10 @@ data class FcUser(
     val hasPassword: Boolean,
     val username: String? = null,
     val avatarUrl: String? = null,
+    val bio: String? = null,
+    val emojiStatus: String? = null,
+    val discoverable: Boolean = true,
+    val dmPolicy: String = "everyone",
 )
 
 data class VerifyResult(
@@ -83,6 +87,7 @@ object FcApi {
         when (method) {
             "POST" -> builder.post((body ?: JSONObject()).toString().toRequestBody(jsonType))
             "PATCH" -> builder.patch((body ?: JSONObject()).toString().toRequestBody(jsonType))
+            "PUT" -> builder.put((body ?: JSONObject()).toString().toRequestBody(jsonType))
             "DELETE" -> if (body != null) {
                 builder.delete(body.toString().toRequestBody(jsonType))
             } else {
@@ -217,13 +222,17 @@ object FcApi {
         }
     }
 
-    private fun parseUser(json: JSONObject) = FcUser(
+    internal fun parseUser(json: JSONObject) = FcUser(
         id = json.optString("id"),
         email = json.optStringOrNull("email"),
         displayName = json.optStringOrNull("displayName"),
         hasPassword = json.optBoolean("hasPassword", false),
         username = json.optStringOrNull("username"),
         avatarUrl = json.optStringOrNull("avatarUrl"),
+        bio = json.optStringOrNull("bio"),
+        emojiStatus = json.optStringOrNull("emojiStatus"),
+        discoverable = json.optBoolean("discoverable", true),
+        dmPolicy = json.optStringOrNull("dmPolicy") ?: "everyone",
     )
 
     internal fun JSONObject.optStringOrNull(name: String): String? {

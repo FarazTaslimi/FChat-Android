@@ -1,16 +1,9 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin")
 }
-
-val localProperties = Properties().apply {
-    val file = rootProject.file("local.properties")
-    if (file.exists()) file.inputStream().use(::load)
-}
-val apiKey = localProperties.getProperty("fchat.apiKey", "")
 
 android {
     namespace = "com.fchat.mobile"
@@ -22,12 +15,23 @@ android {
         targetSdk = 35
         versionCode = 10
         versionName = "1.0.0"
-        buildConfigField("String", "FCHAT_API_BASE_URL", "\"https://fchat-production-dde9e501.up.railway.app/\"")
-        buildConfigField("String", "FCHAT_API_KEY", "\"${apiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "FCHAT_API_BASE_URL", "\"https://fchat-y673.onrender.com/\"")
         buildConfigField("String", "FCHAT_API_SOURCE", "\"android\"")
     }
 
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -46,6 +50,11 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+}
+
+secrets {
+    propertiesFileName = ".env"
+    defaultPropertiesFileName = ".env.example"
 }
 
 dependencies {
