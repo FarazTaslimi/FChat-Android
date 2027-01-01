@@ -519,6 +519,8 @@ fun FChatChatsScreen(
     var toastText by remember { mutableStateOf("") }
     var toastVisible by remember { mutableStateOf(false) }
     var toastSeq by remember { mutableIntStateOf(0) }
+    var passwordDialogOpen by remember { mutableStateOf(false) }
+    var passwordWarnDismissed by remember { mutableStateOf(false) }
 
     fun showToast(message: String) {
         toastText = message
@@ -1761,5 +1763,33 @@ fun FChatChatsScreen(
                 onConfirm = { performDeleteFolder(openDialogValue.folder) },
             )
         }
+    }
+
+    if (passwordDialogOpen) {
+        CreatePasswordDialog(
+            token = token,
+            t = t,
+            font = uiFont,
+            onDismiss = { passwordDialogOpen = false },
+            onCreated = { user ->
+                me = user
+                passwordDialogOpen = false
+                passwordWarnDismissed = true
+                showToast(t.passwordCreated)
+            },
+        )
+    }
+
+    val needPasswordWarn = me != null && !me!!.hasPassword && !passwordWarnDismissed && !passwordDialogOpen
+    if (needPasswordWarn) {
+        PasswordWarningDialog(
+            t = t,
+            font = uiFont,
+            onDismiss = { passwordWarnDismissed = true },
+            onCreate = {
+                passwordWarnDismissed = true
+                passwordDialogOpen = true
+            },
+        )
     }
 }

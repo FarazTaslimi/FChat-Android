@@ -41,17 +41,17 @@ data class Palette(
 )
 
 val DarkPalette = Palette(
-    bgTop = Color(0xFF0D0926),
-    bgBottom = Color(0xFF070512),
-    blobA = Color(0x995B3FD6),
-    blobB = Color(0x802A4BD7),
+    bgTop = Color(0xFF0A0E1A),
+    bgBottom = Color(0xFF050810),
+    blobA = Color(0x997C3AED),
+    blobB = Color(0x803B82F6),
     text = Color(0xFFFFFFFF),
-    muted = Color(0xFFA9A6C4),
-    fieldBg = Color(0xCC161331),
-    fieldBorder = Color(0xFF35315E),
-    accentStart = Color(0xFF8B5CF6),
+    muted = Color(0xFFA0A8C8),
+    fieldBg = Color(0xCC12162A),
+    fieldBorder = Color(0xFF2A3050),
+    accentStart = Color(0xFF7C3AED),
     accentEnd = Color(0xFF3B82F6),
-    outline = Color(0xFF4B4775),
+    outline = Color(0xFF3A4060),
     error = Color(0xFFFF7A90),
 )
 

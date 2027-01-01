@@ -939,12 +939,12 @@ internal fun BottomNav(unreadTotal: Int, t: ChatStrings, onSoon: (String) -> Uni
                 onClick = {},
             )
             NavItem(
-                label = t.navDiscover,
-                iconRes = R.drawable.ic_compass,
+                label = t.navCalls,
+                iconRes = R.drawable.ic_call,
                 active = false,
                 badge = null,
                 modifier = Modifier.weight(1f),
-                onClick = { onSoon(t.discoverLater) },
+                onClick = { onSoon(t.callsLater) },
             )
             Box(Modifier.width(74.dp), contentAlignment = Alignment.TopCenter) {
                 Box(
@@ -973,12 +973,20 @@ internal fun BottomNav(unreadTotal: Int, t: ChatStrings, onSoon: (String) -> Uni
                 }
             }
             NavItem(
-                label = t.navCalls,
-                iconRes = R.drawable.ic_call,
+                label = t.navDiscover,
+                iconRes = R.drawable.ic_compass,
                 active = false,
                 badge = null,
                 modifier = Modifier.weight(1f),
-                onClick = { onSoon(t.callsLater) },
+                onClick = { onSoon(t.discoverLater) },
+            )
+            NavItem(
+                label = t.navMedia,
+                iconRes = R.drawable.ic_camera,
+                active = false,
+                badge = null,
+                modifier = Modifier.weight(1f),
+                onClick = { onSoon(t.mediaLater) },
             )
             NavItem(
                 label = t.navSettings,

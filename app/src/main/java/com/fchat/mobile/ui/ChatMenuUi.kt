@@ -63,6 +63,8 @@ import com.fchat.mobile.data.ChatItem
 import com.fchat.mobile.data.FcApi
 import com.fchat.mobile.data.ChatMessage
 import com.fchat.mobile.data.fetchContacts
+import com.fchat.mobile.data.addContact
+import kotlinx.coroutines.launch
 
 /** Quick reactions shown on the top of every message menu. */
 internal val QuickReactions = listOf("\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDE22", "\uD83D\uDD25")
@@ -825,14 +827,65 @@ internal fun ContactPickerDialog(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var contacts by remember { mutableStateOf<List<com.fchat.mobile.data.ContactInfo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    var email by remember { mutableStateOf("") }
+    var addBusy by remember { mutableStateOf(false) }
+    var addError by remember { mutableStateOf<String?>(null) }
+    var addOk by remember { mutableStateOf(false) }
+
+    suspend fun loadContacts() {
         loading = true
         contacts = runCatching { FcApi.fetchContacts(token) }.getOrDefault(emptyList())
         loading = false
     }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { loadContacts() }
+
     GlassDialog(onDismiss = onDismiss) {
         Text(text = t.attachContact, color = ChatColors.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = font)
         Spacer(Modifier.height(10.dp))
+
+        Text(text = t.addContactByEmail, color = ChatColors.Preview, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = font)
+        Spacer(Modifier.height(8.dp))
+        GlassField(value = email, onValueChange = { email = it; addError = null; addOk = false }, placeholder = t.emailAddress)
+        if (addError != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(text = addError ?: "", color = ChatColors.Danger, fontSize = 12.sp, fontFamily = font)
+        }
+        if (addOk) {
+            Spacer(Modifier.height(6.dp))
+            Text(text = t.contactAdded, color = ChatColors.Accent, fontSize = 12.sp, fontFamily = font)
+        }
+        Spacer(Modifier.height(8.dp))
+        GlassButton(
+            text = t.add,
+            primary = true,
+            enabled = email.isNotBlank() && !addBusy,
+            busy = addBusy,
+            onClick = {
+                val clean = email.trim()
+                if (!clean.contains("@") || !clean.contains(".")) {
+                    addError = t.invalidEmail
+                    return@GlassButton
+                }
+                addBusy = true
+                addError = null
+                scope.launch {
+                    val result = runCatching { FcApi.addContact(token, clean) }
+                    addBusy = false
+                    if (result.isSuccess) {
+                        email = ""
+                        addOk = true
+                        loadContacts()
+                    } else {
+                        val e = result.exceptionOrNull()
+                        addError = (e as? com.fchat.mobile.data.FcException)?.serverMessage?.ifBlank { t.genericError } ?: t.genericError
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(14.dp))
         if (loading) {
             Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
                 ChatSpinner(color = ChatColors.Accent, size = 24.dp)
@@ -840,7 +893,7 @@ internal fun ContactPickerDialog(
         } else if (contacts.isEmpty()) {
             Text(text = t.noResults, color = ChatColors.Faint, fontSize = 13.sp, fontFamily = font)
         } else {
-            Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
                 contacts.forEach { contact ->
                     Row(
                         modifier = Modifier
@@ -854,8 +907,9 @@ internal fun ContactPickerDialog(
                         AvatarImage(name = contact.displayName, avatarUrl = null, modifier = Modifier.size(36.dp))
                         Column(Modifier.weight(1f)) {
                             Text(text = contact.displayName, color = ChatColors.Text, fontSize = 14.sp, fontFamily = font)
-                            if (!contact.username.isNullOrBlank()) {
-                                Text(text = "@${contact.username}", color = ChatColors.Faint, fontSize = 11.5.sp, fontFamily = font)
+                            val sub = contact.username?.let { "@$it" } ?: contact.email
+                            if (!sub.isNullOrBlank()) {
+                                Text(text = sub, color = ChatColors.Faint, fontSize = 11.5.sp, fontFamily = font)
                             }
                         }
                     }

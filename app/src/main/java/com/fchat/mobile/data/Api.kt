@@ -202,6 +202,15 @@ object FcApi {
         parseUser(json.optJSONObject("user") ?: JSONObject())
     }
 
+    suspend fun setPassword(token: String, password: String): FcUser = withContext(Dispatchers.IO) {
+        val json = execute(
+            "POST", "/api/auth/password",
+            JSONObject().put("password", password),
+            token,
+        )
+        parseUser(json.optJSONObject("user") ?: JSONObject())
+    }
+
     suspend fun logout(token: String) {
         withContext(Dispatchers.IO) {
             runCatching { execute("POST", "/api/auth/logout", JSONObject(), token) }

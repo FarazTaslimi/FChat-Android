@@ -352,7 +352,7 @@ suspend fun FcApi.blockUser(token: String, userId: String) {
     }
 }
 
-data class ContactInfo(val id: String, val displayName: String, val username: String?)
+data class ContactInfo(val id: String, val displayName: String, val username: String?, val email: String? = null)
 
 suspend fun FcApi.fetchContacts(token: String): List<ContactInfo> = withContext(Dispatchers.IO) {
     val arr = execute("GET", "/api/contacts", token = token).optJSONArray("contacts") ?: JSONArray()
@@ -362,6 +362,18 @@ suspend fun FcApi.fetchContacts(token: String): List<ContactInfo> = withContext(
             id = o.optString("id"),
             displayName = o.strOrNull("displayName") ?: "User",
             username = o.strOrNull("username"),
+            email = o.strOrNull("email"),
         )
     }
+}
+
+suspend fun FcApi.addContact(token: String, email: String): ContactInfo = withContext(Dispatchers.IO) {
+    val o = execute("POST", "/api/contacts", JSONObject().put("email", email.trim()), token)
+        .optJSONObject("contact") ?: JSONObject()
+    ContactInfo(
+        id = o.optString("id"),
+        displayName = o.strOrNull("displayName") ?: "User",
+        username = o.strOrNull("username"),
+        email = o.strOrNull("email"),
+    )
 }
