@@ -50,8 +50,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fchat.mobile.BuildConfig
 import com.fchat.mobile.R
 import com.fchat.mobile.data.AiStatus
+import com.fchat.mobile.data.AppUpdateInfo
+import com.fchat.mobile.data.AppUpdater
 import com.fchat.mobile.data.BotItem
 import com.fchat.mobile.data.CallHistoryItem
 import com.fchat.mobile.data.CallInfo
@@ -488,6 +491,7 @@ fun TgSettingsScreen(
     onUserUpdated: (FcUser) -> Unit,
     onLogout: () -> Unit,
     onBack: () -> Unit,
+    onUpdateFound: (AppUpdateInfo) -> Unit = {},
     onToast: (String) -> Unit,
 ) {
     val tg = LocalTg.current
@@ -507,6 +511,7 @@ fun TgSettingsScreen(
     var showSessionsDialog by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
     var showDeleteAccount by remember { mutableStateOf(false) }
+    var checkingUpdates by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -645,6 +650,23 @@ fun TgSettingsScreen(
                             runCatching { FcApi.exportAccountJson(token) }
                                 .onSuccess { infoDialog = "Account Export" to it.take(1600) }
                                 .onFailure { onToast(it.message ?: "Export failed") }
+                        }
+                    }
+                    TgRowItem(
+                        icon = R.drawable.ic_refresh,
+                        title = "Check for Updates",
+                        subtitle = if (checkingUpdates) "Checking GitHub Releases..." else "Installed: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    ) {
+                        if (checkingUpdates) return@TgRowItem
+                        checkingUpdates = true
+                        scope.launch {
+                            runCatching { AppUpdater.checkForUpdate() }
+                                .onSuccess { info ->
+                                    if (info != null) onUpdateFound(info)
+                                    else onToast("You're on the latest version")
+                                }
+                                .onFailure { onToast("Could not check for updates") }
+                            checkingUpdates = false
                         }
                     }
                     TgRowItem(R.drawable.ic_note, "About FChat Backend") {

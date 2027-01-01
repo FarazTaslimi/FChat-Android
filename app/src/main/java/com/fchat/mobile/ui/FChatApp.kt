@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.fchat.mobile.data.AppUpdateInfo
+import com.fchat.mobile.data.AppUpdater
 import com.fchat.mobile.data.CallInfo
 import com.fchat.mobile.data.ChatFolder
 import com.fchat.mobile.data.ChatItem
@@ -93,6 +95,7 @@ fun FChatApp() {
     var messageSignal by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var signalCounter by remember { mutableLongStateOf(0L) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
 
     val tg = if (dark) TelegramNight else TelegramDay
     val font = appFont(lang)
@@ -140,6 +143,12 @@ fun FChatApp() {
             runCatching { stories = FcApi.fetchStories(tok) }
             runCatching { folders = FcApi.fetchFolders(tok) }
         }
+    }
+
+    // Silent startup check for newer GitHub Releases
+    LaunchedEffect(Unit) {
+        runCatching { AppUpdater.checkForUpdate() }
+            .onSuccess { if (it != null) pendingUpdate = it }
     }
 
     // Boot session verification
@@ -348,6 +357,7 @@ fun FChatApp() {
                     onUserUpdated = { u -> user = u; prefs.displayName = u.displayName; scope.launch { refreshAll(token!!) } },
                     onLogout = ::logoutCurrent,
                     onBack = { route = AppRoute.Chats },
+                    onUpdateFound = { pendingUpdate = it },
                     onToast = ::showToast,
                 )
                 else -> TgMainScreen(
@@ -477,6 +487,15 @@ fun FChatApp() {
                         }) { Text("Unlock", color = tg.accent, fontWeight = FontWeight.Bold, fontFamily = font) }
                     },
                     dismissButton = { TextButton(onClick = { showSetPasswordDialog = false }) { Text("Later", color = tg.textSecondary, fontFamily = font) } },
+                )
+            }
+
+            // In-App APK Update Dialog
+            pendingUpdate?.let { info ->
+                TgUpdateDialog(
+                    info = info,
+                    onDismiss = { pendingUpdate = null },
+                    onToast = ::showToast,
                 )
             }
 

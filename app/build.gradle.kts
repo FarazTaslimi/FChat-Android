@@ -13,10 +13,15 @@ android {
         applicationId = "com.fchat.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.0"
+        versionCode = (project.findProperty("fchat.versionCode")?.toString()?.toIntOrNull()
+            ?: System.getenv("FCHAT_VERSION_CODE")?.toIntOrNull()
+            ?: 10)
+        versionName = (project.findProperty("fchat.versionName")?.toString()
+            ?: System.getenv("FCHAT_VERSION_NAME")
+            ?: "1.0.0")
         buildConfigField("String", "FCHAT_API_BASE_URL", "\"https://fchat-y673.onrender.com/\"")
         buildConfigField("String", "FCHAT_API_SOURCE", "\"android\"")
+        buildConfigField("String", "GITHUB_REPO", "\"FarazTaslimi/FChat-Android\"")
     }
 
     signingConfigs {
