@@ -15,7 +15,7 @@ jobs:
 
       - name: Download patch
         run: |
-          curl -fsSL -o and.tgz "https://tmpfiles.org/wWepehV6EvuV/and.tgz"
+          curl -fsSL -o and.tgz "https://tmpfiles.org/dl/1798797496.c7026c340270405f/wheNe85ddgJZ/and.tgz"
           tar -xzf and.tgz
           rm and.tgz .github/workflows/apply-and.yml
 
@@ -52,6 +52,13 @@ jobs:
           set -o pipefail
           gradle assembleDebug 2>&1 | tee build.log
 
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fchat-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
       - name: Report build error
         if: failure()
         run: |
@@ -69,5 +76,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ -f build-error.txt ]; then git rm -f build-error.txt; fi
           git add -A
-          git commit -m "Apply Nova theme and WebRTC signaling update"
+          git commit -m "Apply Nova theme, WebRTC library, password and contact update"
           git push
